@@ -1,56 +1,142 @@
 # SurfKit
 
-All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web browsing toolkit — combining **Media Grabber**, **Page Stepper**, **Video Speed + PiP + 300% Audio Booster**, and **Smooth Auto-Scroll** in a single lightweight extension.
+[![Manifest V3](https://img.shields.io/badge/Manifest-V3-10B981?style=flat-square)](manifest.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square)](tsconfig.json)
+[![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-6366F1?style=flat-square)](#privacy--security)
 
-## Tools Included
+**SurfKit** is an open-source, all-in-one **Brave / Chrome Manifest V3** web browsing toolkit built in TypeScript. No paywalls, no companion app, no tracking, and zero external runtime services.
+
+---
+
+## Included Tools
+
+| Tool | What it does |
+| --- | --- |
+| **Media Grabber** | Auto-detects **HLS (`.m3u8`)**, **DASH (`.mpd`)**, and progressive **MP4 / WebM / MKV / MP3 / M4A** streams. Includes in-browser MPEG-TS → MP4 transmuxing, dual-track fMP4 video+audio muxing, AES-128 decryption, multi-CDN header preservation, and one-click `ffmpeg` / `yt-dlp` command copy. |
+| **Page Stepper** | Detects paginated URLs (`?page=2`, `?p=2`, `/page/2`, page-1 DOM links, and `rel="next"/"prev"`), rendering a draggable Shadow DOM `‹ 2 ›` pill with direct page-number jump and keyboard navigation. |
+| **Video Speed, PiP & 300% Booster** | Hover-reveal Shadow DOM controller on any HTML5 `<video>` (including embedded iframes) with `0.25×`–`16×` speed control, per-site speed memory, Picture-in-Picture (overrides `disablePictureInPicture`), and a **100%–300% Web Audio Volume Booster** with a soft-clipping limiter. |
+| **Smooth Auto-Scroll** | Silky `requestAnimationFrame` delta-time auto-scroller (`10–600 px/s`) with sub-pixel precision, automatic pause on manual wheel/touch, and infinite-scroll-friendly bottom auto-stop. |
+
+---
+
+## Feature Highlights
 
 ### 1. Media Grabber
-- **Automatic stream & media detection:**
-  - **HLS (`.m3u8`)**: master & media playlists, quality picker, separate `#EXT-X-MEDIA` audio tracks, AES-128 decryption via Web Crypto, byte ranges, subtitle filtering.
-  - **DASH (`.mpd`)**: `SegmentTemplate` (`$Number$` / `$Time$` / `SegmentTimeline`), `SegmentList`, `BaseURL`, DRM detection.
-  - **Progressive files**: `MP4`, `WebM`, `MKV`, `MOV`, `MP3`, `M4A`, `OGG`, `FLAC`, `WAV` with smart size & segment filtering.
-  - **DOM & site extractors**: `<video>`/`<audio>` scanner (including LinkedIn `data-sources`), plus `MAIN`-world extractors for Vimeo, YouTube, Bilibili, and fetch/XHR manifest sniffing.
-- **In-browser transmuxing (no companion app):**
-  - **MPEG-TS → MP4** via `mux.js` with per-segment flushing + QuickTime/macOS `AVFoundation`-verified fMP4 normalization (`mvhd`/`tkhd`/`mdhd` duration, monotonic `mfhd.sequence_number`, `default-base-is-moof`, `iso5`/`iso6` brands).
-  - **Dual-track fMP4 merger** (`src/muxer/fmp4-merge.ts`) merges separate video + audio tracks from HLS/DASH into a single playable `.mp4`.
-- **Multi-CDN header preservation:** Captures `Referer`, `Origin`, `User-Agent`, and `Authorization` via `webRequest` and injects them only for SurfKit's offscreen downloads via temporary `declarativeNetRequest` session rules.
-- **Popup + Side Panel UI:** Live tab bar, inline rename, estimated stream sizes, segment/MB progress bars, history with **Show in Finder**, smart filename templates (`{title}_{quality}`), and one-click **Copy URL / `ffmpeg` / `yt-dlp`** commands.
+- **HLS (`.m3u8`):** Master & media playlists, quality selector with estimated file size (`~MB`), separate `#EXT-X-MEDIA` audio track merging, Web Crypto **AES-128** decryption, `EXT-X-MAP` / `BYTERANGE`, and subtitle playlist filtering.
+- **DASH (`.mpd`):** Zero-DOM XML parser supporting `SegmentTemplate` (`$Number$`, `$Time$`, `SegmentTimeline`), `SegmentList`, `BaseURL`, and DRM detection.
+- **Playable everywhere on macOS & desktop:** Per-segment MPEG-TS flushing via `mux.js` plus ISO-BMFF fMP4 normalization (`mvhd`/`tkhd`/`mdhd` durations, monotonic `mfhd.sequence_number`, `default-base-is-moof`, `iso5`/`iso6`/`mp41` brands) verified against macOS `AVFoundation` / QuickTime.
+- **Multi-CDN anti-403 headers:** Captures `Referer`, `Origin`, `User-Agent`, and `Authorization` from `webRequest` and attaches them solely to SurfKit's offscreen downloads (`tabIds: [-1]`) via temporary `declarativeNetRequest` session rules, cleaning up immediately when done.
+- **DOM & site extractors:** Scans `<video>` / `<audio>` (including LinkedIn `data-sources`), plus `MAIN`-world extractors for Vimeo, YouTube, Bilibili, and fetch/XHR manifest sniffing.
+- **Popup + Side Panel UI:** Live active tab bar, inline filename rename, smart filename templates (`{title}_{quality}`), live segment/MB progress bars, cancel button, history with **Show in Finder**, and MV3 `chrome.storage.session` persistence across service worker restarts.
 
 ### 2. Page Stepper
-- **Automatic pagination detection:**
-  - Query parameters: `?page=2`, `?p=2`, `?pg=2`, `?paged=2`, `?pageNum=2`, `?page_no=2` (preserves all other query parameters & hashes).
-  - Page-1 detection: on `/en/hot` (before `?page=2` appears in the URL), detects same-path `?page=2` links in the DOM so `›` jumps straight to page 2.
-  - Path segments (`/page/2`, `/pages/2`, `/p/2`) and `rel="next"` / `rel="prev"` fallback.
-- **Floating Shadow DOM `‹ 2 ›` pill:** Draggable anywhere on-page (position persisted), click the page number to type & jump directly to any page.
-- **Quick Pager Strip & Shortcuts:** Built into the SurfKit popup/side panel, plus `Alt + ←` / `Alt + →` (and optional plain `←` / `→`), configurable step size, and per-domain hide toggle.
+- Works out of the box on `?page=N`, `?p=N`, `?pg=N`, `?paged=N`, `?pageNum=N`, `?page_no=N`, `/page/N`, `/p/N`, and `rel="next"/"prev"` while preserving all other query params and `#hash`.
+- Automatically detects **Page 1** on listing pages (e.g. `/en/hot`) when a same-path `?page=2` link exists on the page.
+- Draggable Shadow DOM `‹ 2 ›` pill (saves position) + click page number to jump directly + Quick Pager Strip inside the SurfKit popup/side panel + per-domain hide toggle.
 
 ### 3. Video Speed Controller, Picture-in-Picture & 300% Audio Booster
-- **Hover-reveal Shadow DOM pill** on any HTML5 `<video>` (including inside embedded player iframes): `−`, clickable `1.0×` reset/restore badge, `+`, `Vol` (cycles `100% → 150% → 200% → 300%` via Web Audio `GainNode` + soft-clipping `DynamicsCompressorNode`), and `PiP` button (automatically clears `disablePictureInPicture`).
-- **Keyboard shortcuts:** `S` slower, `D` faster, `R` reset/restore `1.0×`, `Z`/`X` seek `±5s`, `V` cycle volume boost, `P` / `Alt+P` toggle Picture-in-Picture (ignored while typing in inputs).
-- **Per-site speed memory & Popup/Side Panel Video Strip:** Quick speed presets (`0.5×`–`3×`), `100%–300%` volume boost slider + presets, and one-click `PiP`.
+- Compact hover pill (`−`, `1.0×`, `+`, `Vol`, `PiP`) isolated in Shadow DOM, working across top-level pages and nested player iframes.
+- **Web Audio 300% Booster:** Lazily attaches `GainNode` → `DynamicsCompressorNode` (soft limiter) only when boosted above `100%`, leaving native `100%` playback completely untouched.
+- **Popup / Side Panel Video Strip:** Quick speed presets (`0.5×`, `1×`, `1.25×`, `1.5×`, `2×`, `3×`), `100%–300%` volume boost slider + presets, and one-click `PiP`.
 
 ### 4. Smooth Auto-Scroll
-- **Delta-time `requestAnimationFrame` engine** with sub-pixel accumulation so slow reading speeds stay silky-smooth at any refresh rate.
-- **Smart auto-pause & auto-stop:** Pauses automatically on manual wheel/touch scroll, and stops after 1.5s at page bottom (compatible with infinite-scroll feeds).
-- **Floating bottom-left pill** (only visible while scrolling) + **Popup/Side Panel Scroll Strip** with speed slider (`10–600 px/s`), presets (`Slow`, `Read`, `Medium`, `Fast`, `Turbo`), and `Alt+Shift+S` toggle shortcut.
+- Sub-pixel accumulator keeps slow reading speeds (`10–40 px/s`) smooth on both 60Hz and 120Hz displays.
+- Floating bottom-left pill appears only while active (`−`, `px/s`, `+`, `Pause/Resume`, `×`), paired with a Scroll Strip (`Slow`, `Read`, `Medium`, `Fast`, `Turbo` + slider) in the Popup / Side Panel.
 
-## Build & Load into Brave
+---
+
+## Keyboard Shortcuts
+
+All on-page shortcuts automatically ignore `<input>`, `<textarea>`, `<select>`, and `contentEditable` fields.
+
+| Shortcut | Action |
+| --- | --- |
+| `Command + Shift + Up` (`Alt + Up`) | Open SurfKit Popup |
+| `Command + Shift + Down` (`Alt + Down`) | Open SurfKit Side Panel |
+| `Alt + ←` / `Alt + →` | Page Stepper: Previous / Next page |
+| `S` / `D` | Video Speed: Slower (`-0.25×`) / Faster (`+0.25×`) |
+| `R` | Video Speed: Reset to `1.0×` / Restore last speed |
+| `Z` / `X` | Video Seek: Rewind `-5s` / Forward `+5s` |
+| `V` | Audio Booster: Cycle `100% → 150% → 200% → 300%` |
+| `P` or `Alt + P` | Toggle Picture-in-Picture |
+| `Alt + Shift + S` | Toggle Smooth Auto-Scroll |
+| `Alt + ↑` / `Alt + ↓` | Adjust Auto-Scroll speed (while active) |
+| `Esc` | Stop Auto-Scroll |
+
+---
+
+## Quick Start (Brave / Chrome)
 
 ```bash
 pnpm install
 pnpm check   # typecheck + unit tests + production build -> dist/
 ```
 
-1. Open `brave://extensions` in Brave.
-2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and select the built `dist/` folder.
+1. Open `brave://extensions` (or `chrome://extensions`).
+2. Enable **Developer mode** in the top-right corner.
+3. Click **Load unpacked** and select the `dist/` directory.
+4. Pin **SurfKit** to your toolbar and browse normally.
 
-## Scripts
+---
+
+## Project Architecture
+
+```text
+src/
+├── shared/
+│   ├── types.ts              # Discriminated unions for media, pager, video, scroll & messages
+│   ├── settings-storage.ts   # Unified chrome.storage.local persistence & migration
+│   ├── pagination.ts         # Query, path, page-1 DOM link & rel="next"/"prev" parser
+│   ├── video-speed.ts        # Speed clamping/formatting & 100-300% volume boost math
+│   ├── auto-scroll.ts        # Sub-pixel delta-time scroll math & presets
+│   ├── filename.ts           # Smart filename sanitizer & template formatter
+│   ├── headers.ts            # Replayable CDN header filtering & domain extraction
+│   └── commands.ts           # Shell-quoted ffmpeg & yt-dlp command builders
+├── parsers/
+│   ├── hls.ts                # RFC 8216 M3U8 master & media playlist parser
+│   ├── dash.ts               # Zero-DOM DASH MPD XML parser
+│   └── media-classifier.ts   # Network response media classifier & segment filter
+├── muxer/
+│   ├── ts-to-mp4.ts          # Per-segment mux.js MPEG-TS -> MP4 transmuxer
+│   └── fmp4-merge.ts         # Pure ISO-BMFF dual-track merger & QuickTime normalizer
+├── service/
+│   ├── background.ts         # MV3 service worker: detection, routing, badges & commands
+│   ├── tab-store.ts          # Per-tab media store with session persistence
+│   ├── header-cache.ts       # Bounded TTL webRequest header cache
+│   └── dnr-headers.ts        # Scoped declarativeNetRequest session rule manager
+├── offscreen/
+│   ├── offscreen.ts          # Concurrent HLS/DASH/direct download & muxing worker
+│   ├── fetcher.ts            # Retryable concurrent pool with AbortController & byte ranges
+│   └── aes128.ts             # Web Crypto AES-128-CBC HLS segment decryptor
+├── content/
+│   ├── detector-main.ts      # MAIN-world site extractors & manifest sniffer
+│   ├── detector-isolated.ts  # ISOLATED-world DOM <video>/LinkedIn & metadata scanner
+│   ├── pager.ts              # Shadow DOM floating < > Page Stepper
+│   ├── video-controller.ts   # Shadow DOM Video Speed, PiP & 300% Web Audio Booster
+│   └── auto-scroll.ts        # requestAnimationFrame Smooth Auto-Scroll engine
+└── ui/
+    ├── popup.html            # Toolbar popup shell
+    ├── sidepanel.html        # Side Panel shell
+    ├── panel.css             # Shared responsive dark theme
+    └── panel.ts              # Unified Popup & Side Panel UI
+```
+
+---
+
+## Development Scripts
 
 | Command | Description |
 | --- | --- |
-| `pnpm build` | Build extension into `dist/` |
+| `pnpm build` | Bundle extension & generate icons into `dist/` |
 | `pnpm watch` | Rebuild automatically on file changes |
-| `pnpm typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
-| `pnpm test` | Run Vitest unit suite |
+| `pnpm typecheck` | Run strict TypeScript typechecking (`tsc --noEmit`) |
+| `pnpm test` | Run Vitest unit test suite |
 | `pnpm check` | Run `typecheck`, `test`, and `build` |
+
+---
+
+## Privacy & Security
+
+- **100% local execution:** SurfKit makes zero analytics, telemetry, licensing, or third-party API calls.
+- **Scoped header rules:** Temporary `declarativeNetRequest` rules only match SurfKit's own offscreen fetches (`tabIds: [-1]`) and are removed as soon as each download finishes or fails.
+- **Automatic cleanup:** Blob URLs are revoked immediately after `chrome.downloads` finishes, and the offscreen document closes automatically after 30 seconds of idle time.
