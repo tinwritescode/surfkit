@@ -260,25 +260,27 @@ function renderOverlay(): void {
   const slowerBtn = document.createElement("button");
   slowerBtn.type = "button";
   slowerBtn.className = "btn";
-  slowerBtn.textContent = "−";
+  slowerBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>`;
   slowerBtn.title = "Slower (-25 px/s)";
   slowerBtn.addEventListener("click", () => setSpeed(stepScrollSpeed(speed, -25)));
 
   const speedEl = document.createElement("span");
   speedEl.className = "speed";
-  speedEl.textContent = paused ? "Paused" : `↓ ${speed}px/s`;
+  speedEl.textContent = paused ? "Paused" : `${speed} px/s`;
 
   const fasterBtn = document.createElement("button");
   fasterBtn.type = "button";
   fasterBtn.className = "btn";
-  fasterBtn.textContent = "+";
+  fasterBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`;
   fasterBtn.title = "Faster (+25 px/s)";
   fasterBtn.addEventListener("click", () => setSpeed(stepScrollSpeed(speed, 25)));
 
   const pauseBtn = document.createElement("button");
   pauseBtn.type = "button";
   pauseBtn.className = "btn";
-  pauseBtn.textContent = paused ? "▶" : "❚❚";
+  pauseBtn.innerHTML = paused
+    ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`
+    : `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
   pauseBtn.title = paused ? "Resume" : "Pause";
   pauseBtn.addEventListener("click", () => {
     if (paused) resumeScroll();
@@ -288,7 +290,7 @@ function renderOverlay(): void {
   const stopBtn = document.createElement("button");
   stopBtn.type = "button";
   stopBtn.className = "btn close";
-  stopBtn.textContent = "×";
+  stopBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
   stopBtn.title = "Stop Auto-Scroll";
   stopBtn.addEventListener("click", () => stopScroll());
 

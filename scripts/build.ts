@@ -1,4 +1,5 @@
 import * as esbuild from "esbuild";
+import { build as viteBuild } from "vite";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,13 +11,9 @@ const isWatch = process.argv.includes("--watch");
 
 function copyStaticAssets(): void {
   mkdirSync(resolve(distDir, "icons"), { recursive: true });
-  mkdirSync(resolve(distDir, "ui"), { recursive: true });
   mkdirSync(resolve(distDir, "offscreen"), { recursive: true });
 
   cpSync(resolve(rootDir, "manifest.json"), resolve(distDir, "manifest.json"));
-  cpSync(resolve(rootDir, "src/ui/popup.html"), resolve(distDir, "ui/popup.html"));
-  cpSync(resolve(rootDir, "src/ui/sidepanel.html"), resolve(distDir, "ui/sidepanel.html"));
-  cpSync(resolve(rootDir, "src/ui/panel.css"), resolve(distDir, "ui/panel.css"));
   cpSync(
     resolve(rootDir, "src/offscreen/offscreen.html"),
     resolve(distDir, "offscreen/offscreen.html"),
@@ -43,7 +40,6 @@ const esmBundles: esbuild.BuildOptions = {
   entryPoints: {
     "service/background": resolve(rootDir, "src/service/background.ts"),
     "offscreen/offscreen": resolve(rootDir, "src/offscreen/offscreen.ts"),
-    "ui/panel": resolve(rootDir, "src/ui/panel.ts"),
   },
   outdir: distDir,
 };
@@ -73,12 +69,20 @@ async function main(): Promise<void> {
       esbuild.context(esmBundles),
       esbuild.context(contentBundles),
     ]);
-    await Promise.all([ctx1.watch(), ctx2.watch()]);
+    await Promise.all([
+      ctx1.watch(),
+      ctx2.watch(),
+      viteBuild({ configFile: resolve(rootDir, "vite.config.ts"), build: { watch: {} } }),
+    ]);
     console.info("[surfkit] Watching for changes...");
     return;
   }
 
-  await Promise.all([esbuild.build(esmBundles), esbuild.build(contentBundles)]);
+  await Promise.all([
+    esbuild.build(esmBundles),
+    esbuild.build(contentBundles),
+    viteBuild({ configFile: resolve(rootDir, "vite.config.ts") }),
+  ]);
   console.info("[surfkit] Build complete ->", distDir);
 }
 

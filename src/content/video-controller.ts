@@ -422,7 +422,7 @@ function renderOverlay(): void {
   const slowerBtn = document.createElement("button");
   slowerBtn.type = "button";
   slowerBtn.className = "btn";
-  slowerBtn.textContent = "−";
+  slowerBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14"/></svg>`;
   slowerBtn.title = `Slower (-${vcSettings.speedStep}×) · S`;
   slowerBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -445,7 +445,7 @@ function renderOverlay(): void {
   const fasterBtn = document.createElement("button");
   fasterBtn.type = "button";
   fasterBtn.className = "btn";
-  fasterBtn.textContent = "+";
+  fasterBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`;
   fasterBtn.title = `Faster (+${vcSettings.speedStep}×) · D`;
   fasterBtn.addEventListener("click", (e) => {
     e.stopPropagation();

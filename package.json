@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "All-in-one Brave/Chrome MV3 browsing toolkit: HLS/DASH/MP4 video downloader with in-browser muxing + smart < > page stepper.",
+  "description": "All-in-one Brave/Chrome MV3 browsing toolkit: HLS/DASH/MP4 video downloader with in-browser muxing, smart < > Page Stepper, Video Speed + PiP + 300% Audio Booster, and Smooth Auto-Scroll.",
   "scripts": {
     "build": "tsx scripts/build.ts",
     "watch": "tsx scripts/build.ts --watch",
@@ -12,14 +12,27 @@
     "check": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
-    "mux.js": "^7.0.3"
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
+    "@headlessui/react": "^2.2.4",
+    "lucide-react": "^0.511.0",
+    "mux.js": "^7.0.3",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
     "@types/chrome": "^0.1.33",
     "@types/node": "^22.15.0",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
     "esbuild": "^0.25.4",
+    "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
+    "vite": "^6.3.5",
     "vitest": "^3.1.4"
   }
 }

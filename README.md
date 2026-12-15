@@ -1,10 +1,11 @@
 # SurfKit
 
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-10B981?style=flat-square)](manifest.json)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square)](tsconfig.json)
-[![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-6366F1?style=flat-square)](#privacy--security)
+[![React 19 + Headless UI](https://img.shields.io/badge/React_19-Headless_UI-6366F1?style=flat-square)](package.json)
+[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38BDF8?style=flat-square)](vite.config.ts)
+[![Zero Telemetry](https://img.shields.io/badge/Telemetry-Zero-10B981?style=flat-square)](#privacy--security)
 
-**SurfKit** is an open-source, all-in-one **Brave / Chrome Manifest V3** web browsing toolkit built in TypeScript. No paywalls, no companion app, no tracking, and zero external runtime services.
+**SurfKit** is an open-source, all-in-one **Brave / Chrome Manifest V3** web browsing toolkit built with **React 19, TypeScript, Headless UI, Tailwind CSS v4, Zod**, and offline-bundled **Plus Jakarta Sans + Space Mono** typography in a scalable **Arc Dock** left-rail layout. No paywalls, no companion app, no tracking, and zero external runtime services.
 
 ---
 
@@ -115,10 +116,13 @@ src/
 │   ├── video-controller.ts   # Shadow DOM Video Speed, PiP & 300% Web Audio Booster
 │   └── auto-scroll.ts        # requestAnimationFrame Smooth Auto-Scroll engine
 └── ui/
-    ├── popup.html            # Toolbar popup shell
-    ├── sidepanel.html        # Side Panel shell
-    ├── panel.css             # Shared responsive dark theme
-    └── panel.ts              # Unified Popup & Side Panel UI
+    ├── popup.html            # Toolbar popup entry (Vite)
+    ├── sidepanel.html        # Side Panel entry (Vite)
+    ├── styles.css            # Tailwind CSS v4 + offline Plus Jakarta Sans & Space Mono
+    ├── schemas.ts            # Zod boundary validation for service-worker state
+    ├── hooks/useSurfKit.ts   # Chrome runtime state & action bridge hook
+    ├── App.tsx               # Arc Dock left icon rail (@headlessui/react TabGroup)
+    └── components/           # Headless Media, Video Studio, Pager, Scroll, Downloads & Settings views
 ```
 
 ---

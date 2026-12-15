@@ -303,14 +303,14 @@ function renderOverlay(): void {
 
   const grip = document.createElement("span");
   grip.className = "grip";
-  grip.textContent = "⋮";
+  grip.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>`;
   grip.title = "Drag to reposition";
   attachDrag(grip);
 
   const prevBtn = document.createElement("button");
   prevBtn.className = "nav-btn";
   prevBtn.type = "button";
-  prevBtn.textContent = "‹";
+  prevBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`;
   prevBtn.setAttribute("aria-label", "Previous page");
   prevBtn.title = `Previous page (-${pagerSettings.stepSize}) · Alt+←`;
   prevBtn.disabled = !canStepPrev(currentState);
@@ -321,7 +321,7 @@ function renderOverlay(): void {
   const nextBtn = document.createElement("button");
   nextBtn.className = "nav-btn";
   nextBtn.type = "button";
-  nextBtn.textContent = "›";
+  nextBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
   nextBtn.setAttribute("aria-label", "Next page");
   nextBtn.title = `Next page (+${pagerSettings.stepSize}) · Alt+→`;
   nextBtn.disabled = !canStepNext(currentState);
