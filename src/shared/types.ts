@@ -185,10 +185,33 @@ export const DEFAULT_VIDEO_CONTROLLER_SETTINGS: VideoControllerSettings = {
 export interface VideoControlState {
   readonly hasVideo: boolean;
   readonly playbackRate: number;
+  readonly volumeBoost: number; // 100..300 (%)
   readonly paused: boolean;
   readonly pipActive: boolean;
   readonly pipSupported: boolean;
   readonly videoCount: number;
+}
+
+// ---------- Smooth Auto-Scroll types ----------
+
+export interface AutoScrollSettings {
+  readonly enabled: boolean;
+  readonly defaultSpeed: number; // px/sec
+  readonly pauseOnManualScroll: boolean;
+  readonly stopAtBottom: boolean;
+}
+
+export const DEFAULT_AUTO_SCROLL_SETTINGS: AutoScrollSettings = {
+  enabled: true,
+  defaultSpeed: 80,
+  pauseOnManualScroll: true,
+  stopAtBottom: true,
+};
+
+export interface AutoScrollState {
+  readonly active: boolean;
+  readonly paused: boolean;
+  readonly speed: number; // px/sec
 }
 
 export interface UserSettings {
@@ -199,13 +222,17 @@ export interface UserSettings {
   readonly preferMp4Remux: boolean;
   readonly pager: PagerSettings;
   readonly videoController: VideoControllerSettings;
+  readonly autoScroll: AutoScrollSettings;
 }
 
-export type UserSettingsPatch = Partial<Omit<UserSettings, "pager" | "videoController">> & {
+export type UserSettingsPatch = Partial<
+  Omit<UserSettings, "pager" | "videoController" | "autoScroll">
+> & {
   readonly pager?: Partial<Omit<PagerSettings, "position">> & {
     readonly position?: Partial<OverlayPosition>;
   };
   readonly videoController?: Partial<VideoControllerSettings>;
+  readonly autoScroll?: Partial<AutoScrollSettings>;
 };
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -216,6 +243,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   preferMp4Remux: true,
   pager: DEFAULT_PAGER_SETTINGS,
   videoController: DEFAULT_VIDEO_CONTROLLER_SETTINGS,
+  autoScroll: DEFAULT_AUTO_SCROLL_SETTINGS,
 };
 
 export interface PageMetadata {
@@ -258,13 +286,18 @@ export type UiToServiceMessage =
   | { readonly type: "ui:jumpPage"; readonly tabId: number; readonly page: number }
   | { readonly type: "ui:videoSetRate"; readonly tabId: number; readonly rate: number }
   | { readonly type: "ui:videoStepRate"; readonly tabId: number; readonly delta: number }
-  | { readonly type: "ui:videoTogglePip"; readonly tabId: number };
+  | { readonly type: "ui:videoSetBoost"; readonly tabId: number; readonly percent: number }
+  | { readonly type: "ui:videoTogglePip"; readonly tabId: number }
+  | { readonly type: "ui:scrollToggle"; readonly tabId: number; readonly speed?: number }
+  | { readonly type: "ui:scrollSetSpeed"; readonly tabId: number; readonly speed: number }
+  | { readonly type: "ui:scrollStop"; readonly tabId: number };
 
 export type ContentToServiceMessage =
   | { readonly type: "content:pageMeta"; readonly meta: PageMetadata }
   | { readonly type: "content:mediaFound"; readonly items: readonly DetectedDomMedia[]; readonly meta?: PageMetadata }
   | { readonly type: "pager:updateState"; readonly state: PaginationState | null }
-  | { readonly type: "video:updateState"; readonly state: VideoControlState };
+  | { readonly type: "video:updateState"; readonly state: VideoControlState }
+  | { readonly type: "scroll:updateState"; readonly state: AutoScrollState };
 
 export type ServiceToContentPagerMessage =
   | { readonly type: "pager:getState" }
@@ -275,7 +308,14 @@ export type ServiceToContentVideoMessage =
   | { readonly type: "video:getState" }
   | { readonly type: "video:setRate"; readonly rate: number }
   | { readonly type: "video:stepRate"; readonly delta: number }
+  | { readonly type: "video:setBoost"; readonly percent: number }
   | { readonly type: "video:togglePip" };
+
+export type ServiceToContentScrollMessage =
+  | { readonly type: "scroll:getState" }
+  | { readonly type: "scroll:toggle"; readonly speed?: number }
+  | { readonly type: "scroll:setSpeed"; readonly speed: number }
+  | { readonly type: "scroll:stop" };
 
 export interface ContentPagerStatus {
   readonly url: string;
@@ -349,6 +389,7 @@ export interface TabPanelState {
   readonly tabFavIconUrl?: string;
   readonly pagerState: PaginationState | null;
   readonly videoState: VideoControlState | null;
+  readonly scrollState: AutoScrollState;
   readonly media: readonly MediaItem[];
   readonly downloads: readonly DownloadTask[];
   readonly history: readonly DownloadHistoryEntry[];
@@ -365,6 +406,7 @@ export type RuntimeMessage =
   | ContentToServiceMessage
   | ServiceToContentPagerMessage
   | ServiceToContentVideoMessage
+  | ServiceToContentScrollMessage
   | ServiceToOffscreenMessage
   | OffscreenToServiceMessage
   | ServiceBroadcastMessage;

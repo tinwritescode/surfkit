@@ -1,6 +1,6 @@
 # SurfKit
 
-All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web browsing toolkit — combining **Media Grabber**, **Page Stepper**, and **Video Speed & Picture-in-Picture** in a single lightweight extension.
+All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web browsing toolkit — combining **Media Grabber**, **Page Stepper**, **Video Speed + PiP + 300% Audio Booster**, and **Smooth Auto-Scroll** in a single lightweight extension.
 
 ## Tools Included
 
@@ -24,10 +24,15 @@ All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web brows
 - **Floating Shadow DOM `‹ 2 ›` pill:** Draggable anywhere on-page (position persisted), click the page number to type & jump directly to any page.
 - **Quick Pager Strip & Shortcuts:** Built into the SurfKit popup/side panel, plus `Alt + ←` / `Alt + →` (and optional plain `←` / `→`), configurable step size, and per-domain hide toggle.
 
-### 3. Video Speed Controller & Picture-in-Picture
-- **Hover-reveal Shadow DOM pill** on any HTML5 `<video>` (including inside embedded player iframes): `−`, clickable `1.0×` reset/restore badge, `+`, and `PiP` button (automatically clears `disablePictureInPicture`).
-- **Keyboard shortcuts:** `S` slower, `D` faster, `R` reset/restore `1.0×`, `Z`/`X` seek `±5s`, `P` / `Alt+P` toggle Picture-in-Picture (ignored while typing in inputs).
-- **Per-site speed memory & Popup/Side Panel Video Strip:** Quick speed presets (`0.5×`–`3×`), `−`/`+`, and one-click `PiP` directly from the SurfKit popup or side panel.
+### 3. Video Speed Controller, Picture-in-Picture & 300% Audio Booster
+- **Hover-reveal Shadow DOM pill** on any HTML5 `<video>` (including inside embedded player iframes): `−`, clickable `1.0×` reset/restore badge, `+`, `Vol` (cycles `100% → 150% → 200% → 300%` via Web Audio `GainNode` + soft-clipping `DynamicsCompressorNode`), and `PiP` button (automatically clears `disablePictureInPicture`).
+- **Keyboard shortcuts:** `S` slower, `D` faster, `R` reset/restore `1.0×`, `Z`/`X` seek `±5s`, `V` cycle volume boost, `P` / `Alt+P` toggle Picture-in-Picture (ignored while typing in inputs).
+- **Per-site speed memory & Popup/Side Panel Video Strip:** Quick speed presets (`0.5×`–`3×`), `100%–300%` volume boost slider + presets, and one-click `PiP`.
+
+### 4. Smooth Auto-Scroll
+- **Delta-time `requestAnimationFrame` engine** with sub-pixel accumulation so slow reading speeds stay silky-smooth at any refresh rate.
+- **Smart auto-pause & auto-stop:** Pauses automatically on manual wheel/touch scroll, and stops after 1.5s at page bottom (compatible with infinite-scroll feeds).
+- **Floating bottom-left pill** (only visible while scrolling) + **Popup/Side Panel Scroll Strip** with speed slider (`10–600 px/s`), presets (`Slow`, `Read`, `Medium`, `Fast`, `Turbo`), and `Alt+Shift+S` toggle shortcut.
 
 ## Build & Load into Brave
 

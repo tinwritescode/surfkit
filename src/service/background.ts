@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  type AutoScrollState,
   type ContentToServiceMessage,
   type DetectedDomMedia,
   type DownloadHistoryEntry,
@@ -10,6 +11,7 @@ import {
   type PaginationState,
   type ServiceBroadcastMessage,
   type ServiceToContentPagerMessage,
+  type ServiceToContentScrollMessage,
   type ServiceToContentVideoMessage,
   type ServiceToOffscreenMessage,
   type TabPanelState,
@@ -39,6 +41,7 @@ const headerCache = new RequestHeaderCache();
 const tabStore = new TabMediaStore();
 const pagerByTab = new Map<number, PaginationState | null>();
 const videoFrameByTab = new Map<number, { readonly frameId: number; readonly state: VideoControlState }>();
+const scrollByTab = new Map<number, AutoScrollState>();
 
 const downloads = new Map<string, DownloadTask>();
 const downloadDnrRules = new Map<string, number[]>();
@@ -235,6 +238,50 @@ async function resolveTabVideoState(tabId: number): Promise<VideoControlState | 
     // content script unavailable on internal browser pages
   }
   return cached?.state.hasVideo ? cached.state : null;
+}
+
+async function resolveTabScrollState(tabId: number): Promise<AutoScrollState> {
+  const fallback: AutoScrollState = {
+    active: false,
+    paused: false,
+    speed: settings.autoScroll.defaultSpeed,
+  };
+  if (tabId < 0) return fallback;
+  const cached = scrollByTab.get(tabId);
+  if (cached) return cached;
+  try {
+    const state = (await chrome.tabs.sendMessage(
+      tabId,
+      { type: "scroll:getState" } satisfies ServiceToContentScrollMessage,
+      { frameId: 0 },
+    )) as AutoScrollState | undefined;
+    if (state) {
+      scrollByTab.set(tabId, state);
+      return state;
+    }
+  } catch {
+    // content script unavailable on internal browser pages
+  }
+  return fallback;
+}
+
+async function sendToScrollFrame(
+  tabId: number,
+  msg: ServiceToContentScrollMessage,
+): Promise<{ ok: boolean; state?: AutoScrollState }> {
+  if (tabId < 0) return { ok: false };
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 })) as
+      | { ok?: boolean; state?: AutoScrollState }
+      | undefined;
+    if (res?.state) {
+      scrollByTab.set(tabId, res.state);
+      broadcastUpdate(tabId);
+    }
+    return { ok: Boolean(res?.ok), state: res?.state };
+  } catch {
+    return { ok: false };
+  }
 }
 
 async function jumpTabPage(tabId: number, page: number): Promise<boolean> {
@@ -999,6 +1046,7 @@ chrome.webNavigation.onCommitted.addListener((details) => {
     tabStore.clearTab(details.tabId);
     pagerByTab.set(details.tabId, detectPaginationFromUrl(details.url));
     videoFrameByTab.delete(details.tabId);
+    scrollByTab.delete(details.tabId);
     scheduleSessionPersist();
     void updateBadge(details.tabId);
     broadcastUpdate(details.tabId);
@@ -1032,6 +1080,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     tabStore.clearTab(tabId);
     pagerByTab.delete(tabId);
     videoFrameByTab.delete(tabId);
+    scrollByTab.delete(tabId);
     scheduleSessionPersist();
   });
 });
@@ -1148,12 +1197,24 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
     return false;
   }
 
-  // Messages from content scripts (media detector, page stepper, video controller)
-  if (type.startsWith("content:") || type === "pager:updateState" || type === "video:updateState") {
+  // Messages from content scripts (media detector, page stepper, video controller, auto-scroll)
+  if (
+    type.startsWith("content:") ||
+    type === "pager:updateState" ||
+    type === "video:updateState" ||
+    type === "scroll:updateState"
+  ) {
     const tabId = sender.tab?.id;
     const frameId = sender.frameId ?? 0;
     if (tabId === undefined || tabId < 0) return false;
     const msg = raw as ContentToServiceMessage;
+    if (msg.type === "scroll:updateState") {
+      if (frameId === 0) {
+        scrollByTab.set(tabId, msg.state);
+        broadcastUpdate(tabId);
+      }
+      return false;
+    }
     if (msg.type === "video:updateState") {
       const prev = videoFrameByTab.get(tabId);
       // Prefer frames that actually have a video (or the currently active playing frame)
@@ -1208,9 +1269,10 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
       switch (msg.type) {
         case "ui:getState": {
           const liveTab = await getLiveTabInfo(msg.tabId);
-          const [pagerState, videoState] = await Promise.all([
+          const [pagerState, videoState, scrollState] = await Promise.all([
             resolveTabPagerState(msg.tabId, liveTab.pageUrl),
             resolveTabVideoState(msg.tabId),
+            resolveTabScrollState(msg.tabId),
           ]);
           const state: TabPanelState = {
             tabId: msg.tabId,
@@ -1219,6 +1281,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
             tabFavIconUrl: liveTab.favIconUrl,
             pagerState,
             videoState,
+            scrollState,
             media: tabStore.getTabMedia(msg.tabId),
             downloads: Array.from(downloads.values()).sort((a, b) => b.startedAt - a.startedAt),
             history,
@@ -1240,8 +1303,37 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
           sendResponse(res);
           return;
         }
+        case "ui:videoSetBoost": {
+          const res = await sendToVideoFrame(msg.tabId, {
+            type: "video:setBoost",
+            percent: msg.percent,
+          });
+          sendResponse(res);
+          return;
+        }
         case "ui:videoTogglePip": {
           const res = await sendToVideoFrame(msg.tabId, { type: "video:togglePip" });
+          sendResponse(res);
+          return;
+        }
+        case "ui:scrollToggle": {
+          const res = await sendToScrollFrame(msg.tabId, {
+            type: "scroll:toggle",
+            speed: msg.speed,
+          });
+          sendResponse(res);
+          return;
+        }
+        case "ui:scrollSetSpeed": {
+          const res = await sendToScrollFrame(msg.tabId, {
+            type: "scroll:setSpeed",
+            speed: msg.speed,
+          });
+          sendResponse(res);
+          return;
+        }
+        case "ui:scrollStop": {
+          const res = await sendToScrollFrame(msg.tabId, { type: "scroll:stop" });
           sendResponse(res);
           return;
         }

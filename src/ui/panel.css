@@ -228,6 +228,36 @@ body.mode-sidepanel {
   font-variant-numeric: tabular-nums;
 }
 
+.boost-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.range-slider {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.scroll-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 14px;
+  background: rgba(14, 165, 233, 0.08);
+  border-bottom: 1px solid var(--border);
+}
+
+.scroll-speed-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  min-width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

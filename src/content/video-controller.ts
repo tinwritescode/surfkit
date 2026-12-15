@@ -12,11 +12,20 @@ import {
 } from "../shared/types.ts";
 import {
   clampPlaybackRate,
+  clampVolumeBoost,
   formatPlaybackRate,
   stepPlaybackRate,
+  VOLUME_BOOST_PRESETS,
 } from "../shared/video-speed.ts";
 
+interface AudioBoostRig {
+  readonly ctx: AudioContext;
+  readonly gain: GainNode;
+  boostPercent: number;
+}
+
 const OVERLAY_HOST_ID = "__surfkit_video_ctrl__";
+const boostRigs = new WeakMap<HTMLVideoElement, AudioBoostRig>();
 
 let vcSettings: VideoControllerSettings = { ...DEFAULT_VIDEO_CONTROLLER_SETTINGS };
 let preferredRate: number | null = null;
@@ -77,12 +86,72 @@ function getPrimaryVideo(): HTMLVideoElement | null {
   return best;
 }
 
+function getVideoBoost(video: HTMLVideoElement | null): number {
+  if (!video) return 100;
+  return boostRigs.get(video)?.boostPercent ?? 100;
+}
+
+function applyVolumeBoost(video: HTMLVideoElement, percent: number, hud = true): number {
+  const next = clampVolumeBoost(percent);
+  let rig = boostRigs.get(video);
+
+  // Avoid attaching Web Audio graph if user stays at native 100%
+  if (!rig && next === 100) {
+    if (hud) flashHud("Vol 100%");
+    notifyService();
+    renderOverlay();
+    return 100;
+  }
+
+  try {
+    if (!rig) {
+      const ctx = new AudioContext();
+      const source = ctx.createMediaElementSource(video);
+      const gain = ctx.createGain();
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -2;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.15;
+
+      source.connect(gain);
+      gain.connect(limiter);
+      limiter.connect(ctx.destination);
+
+      rig = { ctx, gain, boostPercent: 100 };
+      boostRigs.set(video, rig);
+    }
+
+    if (rig.ctx.state === "suspended") {
+      void rig.ctx.resume();
+    }
+    rig.gain.gain.setTargetAtTime(next / 100, rig.ctx.currentTime, 0.02);
+    rig.boostPercent = next;
+
+    if (hud) flashHud(`Vol ${next}%`);
+    notifyService();
+    renderOverlay();
+    return next;
+  } catch {
+    if (hud) flashHud("Audio boost blocked");
+    return getVideoBoost(video);
+  }
+}
+
+function cycleVolumeBoost(video: HTMLVideoElement): void {
+  const current = getVideoBoost(video);
+  const next = VOLUME_BOOST_PRESETS.find((p) => p > current) ?? VOLUME_BOOST_PRESETS[0];
+  applyVolumeBoost(video, next, true);
+}
+
 function buildState(): VideoControlState {
   const videos = getAllVideos();
   const primary = getPrimaryVideo();
   return {
     hasVideo: primary !== null,
     playbackRate: primary ? clampPlaybackRate(primary.playbackRate) : 1,
+    volumeBoost: getVideoBoost(primary),
     paused: primary ? primary.paused : true,
     pipActive: Boolean(document.pictureInPictureElement),
     pipSupported: Boolean(document.pictureInPictureEnabled),
@@ -388,6 +457,18 @@ function renderOverlay(): void {
 
   pill.append(slowerBtn, rateBtn, fasterBtn);
 
+  const boostBtn = document.createElement("button");
+  boostBtn.type = "button";
+  const currentBoost = getVideoBoost(targetVideo);
+  boostBtn.className = currentBoost > 100 ? "btn active" : "btn";
+  boostBtn.textContent = currentBoost > 100 ? `${currentBoost}%` : "Vol";
+  boostBtn.title = `Audio Volume Booster (100%–300%) · V (now ${currentBoost}%)`;
+  boostBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cycleVolumeBoost(targetVideo);
+  });
+  pill.append(boostBtn);
+
   if (document.pictureInPictureEnabled) {
     const pipBtn = document.createElement("button");
     pipBtn.type = "button";
@@ -511,6 +592,9 @@ window.addEventListener("keydown", (e) => {
   } else if (key === "p") {
     e.preventDefault();
     void togglePip(video);
+  } else if (key === "v") {
+    e.preventDefault();
+    cycleVolumeBoost(video);
   }
 });
 
@@ -552,6 +636,16 @@ chrome.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {
         persist: true,
         hud: true,
       });
+      sendResponse({ ok: true, state: buildState() });
+      return false;
+    }
+    case "video:setBoost": {
+      const video = getPrimaryVideo();
+      if (!video) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      applyVolumeBoost(video, msg.percent, true);
       sendResponse({ ok: true, state: buildState() });
       return false;
     }

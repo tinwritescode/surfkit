@@ -10,7 +10,18 @@ import {
 import { buildDownloadFilename, formatBytes, formatDuration } from "../shared/filename.ts";
 import { buildFfmpegCommand, buildYtDlpCommand } from "../shared/commands.ts";
 import { canStepNext, canStepPrev } from "../shared/pagination.ts";
-import { formatPlaybackRate, SPEED_PRESETS } from "../shared/video-speed.ts";
+import {
+  formatPlaybackRate,
+  MAX_VOLUME_BOOST,
+  MIN_VOLUME_BOOST,
+  SPEED_PRESETS,
+  VOLUME_BOOST_PRESETS,
+} from "../shared/video-speed.ts";
+import {
+  MAX_SCROLL_SPEED,
+  MIN_SCROLL_SPEED,
+  SCROLL_PRESETS,
+} from "../shared/auto-scroll.ts";
 
 type ActiveTab = "media" | "downloads" | "settings";
 
@@ -22,6 +33,7 @@ let state: TabPanelState = {
   tabUrl: "",
   pagerState: null,
   videoState: null,
+  scrollState: { active: false, paused: false, speed: DEFAULT_SETTINGS.autoScroll.defaultSpeed },
   media: [],
   downloads: [],
   history: [],
@@ -534,7 +546,7 @@ function renderSettingsTab(): HTMLElement {
     el("div", { className: "setting-row setting-row-inline" }, [
       el("div", {}, [
         el("div", { className: "setting-label", text: "Video keyboard shortcuts" }),
-        el("div", { className: "setting-help", text: "S slower · D faster · R reset · Z/X seek · P PiP" }),
+        el("div", { className: "setting-help", text: "S slower · D faster · R reset · Z/X seek · V boost · P PiP" }),
       ]),
       vcKeysCheck,
     ]),
@@ -602,6 +614,80 @@ function renderSettingsTab(): HTMLElement {
       ]),
     );
   }
+
+  // ---------- Smooth Auto-Scroll settings ----------
+  container.append(
+    el("div", { className: "section-heading" }, [el("span", { text: "Smooth Auto-Scroll" })]),
+  );
+
+  const scrollEnableCheck = document.createElement("input");
+  scrollEnableCheck.type = "checkbox";
+  scrollEnableCheck.checked = state.settings.autoScroll.enabled;
+  scrollEnableCheck.addEventListener("change", () => {
+    updateSetting({ autoScroll: { enabled: scrollEnableCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Enable Smooth Auto-Scroll" }),
+        el("div", { className: "setting-help", text: "Toggle with Alt+Shift+S or from the toolbar strip." }),
+      ]),
+      scrollEnableCheck,
+    ]),
+  );
+
+  const scrollPauseManualCheck = document.createElement("input");
+  scrollPauseManualCheck.type = "checkbox";
+  scrollPauseManualCheck.checked = state.settings.autoScroll.pauseOnManualScroll;
+  scrollPauseManualCheck.addEventListener("change", () => {
+    updateSetting({ autoScroll: { pauseOnManualScroll: scrollPauseManualCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Pause on manual wheel/touch" }),
+        el("div", { className: "setting-help", text: "Immediately pauses when you scroll manually." }),
+      ]),
+      scrollPauseManualCheck,
+    ]),
+  );
+
+  const scrollStopBottomCheck = document.createElement("input");
+  scrollStopBottomCheck.type = "checkbox";
+  scrollStopBottomCheck.checked = state.settings.autoScroll.stopAtBottom;
+  scrollStopBottomCheck.addEventListener("change", () => {
+    updateSetting({ autoScroll: { stopAtBottom: scrollStopBottomCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Auto-stop at bottom" }),
+        el("div", { className: "setting-help", text: "Stops after 1.5s at page bottom (works with infinite scroll)." }),
+      ]),
+      scrollStopBottomCheck,
+    ]),
+  );
+
+  const scrollDefaultInput = document.createElement("input");
+  scrollDefaultInput.type = "number";
+  scrollDefaultInput.min = String(MIN_SCROLL_SPEED);
+  scrollDefaultInput.max = String(MAX_SCROLL_SPEED);
+  scrollDefaultInput.className = "text-input";
+  scrollDefaultInput.value = String(state.settings.autoScroll.defaultSpeed);
+  scrollDefaultInput.addEventListener("change", () => {
+    const val = Math.max(
+      MIN_SCROLL_SPEED,
+      Math.min(MAX_SCROLL_SPEED, Number.parseInt(scrollDefaultInput.value, 10) || 80),
+    );
+    updateSetting({ autoScroll: { defaultSpeed: val } });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Default scroll speed (px/sec)" }),
+      el("div", { className: "setting-help", text: "40 = Slow reading · 80 = Normal · 280 = Fast." }),
+      scrollDefaultInput,
+    ]),
+  );
 
   // ---------- Page Stepper settings ----------
   container.append(el("div", { className: "section-heading" }, [el("span", { text: "Page Stepper" })]));
@@ -1086,6 +1172,46 @@ function render(): void {
       });
     });
 
+    const boostSlider = document.createElement("input");
+    boostSlider.type = "range";
+    boostSlider.className = "range-slider";
+    boostSlider.min = String(MIN_VOLUME_BOOST);
+    boostSlider.max = String(MAX_VOLUME_BOOST);
+    boostSlider.step = "10";
+    boostSlider.value = String(vs.volumeBoost);
+    const boostReadout = el("span", {
+      className: "rate-pill",
+      text: `${vs.volumeBoost}%`,
+    });
+    boostSlider.addEventListener("input", () => {
+      boostReadout.textContent = `${boostSlider.value}%`;
+    });
+    boostSlider.addEventListener("change", () => {
+      if (currentTabId >= 0) {
+        void sendUiMessage({
+          type: "ui:videoSetBoost",
+          tabId: currentTabId,
+          percent: Number.parseInt(boostSlider.value, 10) || 100,
+        }).then(() => void refreshState());
+      }
+    });
+
+    const boostPresetBtns = VOLUME_BOOST_PRESETS.map((pct) =>
+      el("button", {
+        className: vs.volumeBoost === pct ? "btn preset-btn active" : "btn preset-btn",
+        text: `${pct}%`,
+        onClick: () => {
+          if (currentTabId >= 0) {
+            void sendUiMessage({
+              type: "ui:videoSetBoost",
+              tabId: currentTabId,
+              percent: pct,
+            }).then(() => void refreshState());
+          }
+        },
+      }),
+    );
+
     return el("div", { className: "video-strip" }, [
       el("div", { className: "video-strip-top" }, [
         el("div", { className: "pager-strip-left" }, [
@@ -1095,6 +1221,83 @@ function render(): void {
         el("div", { className: "pager-strip-controls" }, [slowerBtn, fasterBtn, pipBtn]),
       ]),
       el("div", { className: "video-strip-presets" }, presetBtns),
+      el("div", { className: "boost-row" }, [
+        el("span", { className: "badge warn", text: "VOL" }),
+        boostSlider,
+        boostReadout,
+        ...boostPresetBtns,
+      ]),
+    ]);
+  })();
+
+  const scrollStrip = (() => {
+    if (!state.settings.autoScroll.enabled) return null;
+    const sc = state.scrollState;
+
+    const toggleBtn = el("button", {
+      className: sc.active && !sc.paused ? "btn btn-danger" : "btn btn-primary",
+      text: sc.active && !sc.paused ? "Stop" : sc.active && sc.paused ? "Resume" : "Scroll",
+      onClick: () => {
+        if (currentTabId >= 0) {
+          void sendUiMessage({
+            type: "ui:scrollToggle",
+            tabId: currentTabId,
+            speed: sc.speed,
+          }).then(() => void refreshState());
+        }
+      },
+    });
+
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.className = "range-slider";
+    slider.min = String(MIN_SCROLL_SPEED);
+    slider.max = String(MAX_SCROLL_SPEED);
+    slider.step = "10";
+    slider.value = String(sc.speed);
+    const speedLabel = el("span", {
+      className: "scroll-speed-pill",
+      text: `${sc.speed} px/s`,
+    });
+    slider.addEventListener("input", () => {
+      speedLabel.textContent = `${slider.value} px/s`;
+    });
+    slider.addEventListener("change", () => {
+      if (currentTabId >= 0) {
+        void sendUiMessage({
+          type: "ui:scrollSetSpeed",
+          tabId: currentTabId,
+          speed: Number.parseInt(slider.value, 10) || 80,
+        }).then(() => void refreshState());
+      }
+    });
+
+    const presetBtns = SCROLL_PRESETS.map((p) =>
+      el("button", {
+        className: Math.abs(sc.speed - p.pxPerSec) < 5 ? "btn preset-btn active" : "btn preset-btn",
+        text: p.label,
+        onClick: () => {
+          if (currentTabId >= 0) {
+            void sendUiMessage({
+              type: "ui:scrollSetSpeed",
+              tabId: currentTabId,
+              speed: p.pxPerSec,
+            }).then(() => void refreshState());
+          }
+        },
+      }),
+    );
+
+    return el("div", { className: "scroll-strip" }, [
+      el("div", { className: "video-strip-top" }, [
+        el("div", { className: "pager-strip-left" }, [
+          el("span", { className: "badge dash", text: "SCROLL" }),
+          speedLabel,
+        ]),
+        el("div", { className: "pager-strip-controls" }, [toggleBtn]),
+      ]),
+      el("div", { className: "boost-row" }, [slider]),
+      el("div", { className: "video-strip-presets" }, presetBtns),
     ]);
   })();
 
@@ -1103,6 +1306,7 @@ function render(): void {
     activeTabInfo,
     videoStrip,
     pagerStrip,
+    scrollStrip,
     tabBar,
     body,
     toastMessage ? el("div", { className: "toast", text: toastMessage }) : null,

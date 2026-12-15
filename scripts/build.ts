@@ -56,6 +56,7 @@ const contentBundles: esbuild.BuildOptions = {
     "content/detector-isolated": resolve(rootDir, "src/content/detector-isolated.ts"),
     "content/pager": resolve(rootDir, "src/content/pager.ts"),
     "content/video-controller": resolve(rootDir, "src/content/video-controller.ts"),
+    "content/auto-scroll": resolve(rootDir, "src/content/auto-scroll.ts"),
   },
   outdir: distDir,
 };

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_AUTO_SCROLL_SETTINGS,
   DEFAULT_PAGER_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_VIDEO_CONTROLLER_SETTINGS,
@@ -14,7 +15,12 @@ export function mergeUserSettings(
   patch: UserSettingsPatch | undefined,
 ): UserSettings {
   if (!patch) return base;
-  const { pager: pagerPatch, videoController: vcPatch, ...topPatch } = patch;
+  const {
+    pager: pagerPatch,
+    videoController: vcPatch,
+    autoScroll: scrollPatch,
+    ...topPatch
+  } = patch;
   return {
     ...base,
     ...topPatch,
@@ -41,6 +47,11 @@ export function mergeUserSettings(
       mutedHosts: Array.isArray(vcPatch?.mutedHosts)
         ? vcPatch.mutedHosts
         : base.videoController.mutedHosts,
+    },
+    autoScroll: {
+      ...DEFAULT_AUTO_SCROLL_SETTINGS,
+      ...base.autoScroll,
+      ...(scrollPatch ?? {}),
     },
   };
 }
