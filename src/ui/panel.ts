@@ -1,0 +1,736 @@
+import {
+  DEFAULT_SETTINGS,
+  type DownloadTask,
+  type MediaItem,
+  type TabPanelState,
+  type UiToServiceMessage,
+  type UserSettings,
+} from "../shared/types.ts";
+import { buildDownloadFilename, formatBytes, formatDuration } from "../shared/filename.ts";
+import { buildFfmpegCommand, buildYtDlpCommand } from "../shared/commands.ts";
+
+type ActiveTab = "media" | "downloads" | "settings";
+
+let activeTab: ActiveTab = "media";
+let currentTabId = -1;
+let state: TabPanelState = {
+  tabId: -1,
+  tabTitle: "",
+  tabUrl: "",
+  media: [],
+  downloads: [],
+  history: [],
+  settings: { ...DEFAULT_SETTINGS },
+};
+
+const selectedVariants = new Map<string, string>();
+const customTitles = new Map<string, string>();
+const editingTitleIds = new Set<string>();
+let toastMessage = "";
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showToast(msg: string): void {
+  toastMessage = msg;
+  if (toastTimer !== undefined) clearTimeout(toastTimer);
+  render();
+  toastTimer = setTimeout(() => {
+    toastMessage = "";
+    render();
+  }, 1800);
+}
+
+async function copyText(text: string, label: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`Copied ${label}`);
+  } catch {
+    showToast("Clipboard permission denied");
+  }
+}
+
+async function sendUiMessage<T>(msg: UiToServiceMessage): Promise<T> {
+  return chrome.runtime.sendMessage(msg) as Promise<T>;
+}
+
+async function resolveActiveTabId(): Promise<number> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab?.id ?? -1;
+}
+
+async function refreshState(): Promise<void> {
+  currentTabId = await resolveActiveTabId();
+  if (currentTabId < 0) {
+    render();
+    return;
+  }
+  try {
+    state = await sendUiMessage<TabPanelState>({ type: "ui:getState", tabId: currentTabId });
+  } catch {
+    // service worker warming up
+  }
+  render();
+}
+
+function getSelectedVariantId(item: MediaItem): string | undefined {
+  if (item.kind === "progressive") return undefined;
+  return selectedVariants.get(item.id) ?? item.variants[0]?.id;
+}
+
+function getMediaTitle(item: MediaItem): string {
+  return customTitles.get(item.id) ?? item.title;
+}
+
+function estimateVariantSizeBytes(item: MediaItem): number | undefined {
+  if (item.kind === "progressive") return item.sizeBytes;
+  if (!item.durationSec || item.durationSec <= 0) return item.sizeBytes;
+  const vId = getSelectedVariantId(item);
+  const variant = item.variants.find((v) => v.id === vId) ?? item.variants[0];
+  if (!variant?.bandwidth || variant.bandwidth <= 0) return item.sizeBytes;
+  return Math.round((variant.bandwidth / 8) * item.durationSec);
+}
+
+function getEffectiveDownloadUrl(item: MediaItem): { url: string; audioUrl?: string; ext: string; quality?: string } {
+  if (item.kind === "progressive") {
+    return {
+      url: item.url,
+      ext: item.extension,
+      quality: item.height ? `${item.height}p` : item.audioOnly ? "audio" : undefined,
+    };
+  }
+  const vId = getSelectedVariantId(item);
+  const variant = item.variants.find((v) => v.id === vId) ?? item.variants[0];
+  return {
+    url: variant?.url ?? item.url,
+    audioUrl: item.kind === "hls" ? variant?.audioUrl : undefined,
+    ext: variant?.audioOnly ? "m4a" : "mp4",
+    quality: variant?.height ? `${variant.height}p` : variant?.audioOnly ? "audio" : undefined,
+  };
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs?: {
+    className?: string;
+    text?: string;
+    title?: string;
+    disabled?: boolean;
+    onClick?: () => void;
+  },
+  children?: readonly (Node | string | null | undefined)[],
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (attrs?.className) node.className = attrs.className;
+  if (attrs?.text !== undefined) node.textContent = attrs.text;
+  if (attrs?.title) node.title = attrs.title;
+  if (attrs?.disabled && "disabled" in node) {
+    (node as HTMLButtonElement).disabled = true;
+  }
+  if (attrs?.onClick) node.addEventListener("click", attrs.onClick);
+  if (children) {
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(typeof child === "string" ? document.createTextNode(child) : child);
+    }
+  }
+  return node;
+}
+
+function renderMediaCard(item: MediaItem): HTMLElement {
+  const thumbNode = item.thumbnailUrl
+    ? (() => {
+        const img = document.createElement("img");
+        img.className = "thumb";
+        img.src = item.thumbnailUrl;
+        img.alt = "";
+        img.addEventListener("error", () => {
+          img.replaceWith(el("div", { className: "thumb", text: item.kind.toUpperCase() }));
+        });
+        return img;
+      })()
+    : el("div", {
+        className: "thumb",
+        text: item.kind === "progressive" ? item.extension.toUpperCase() : item.kind.toUpperCase(),
+      });
+
+  const badges: HTMLElement[] = [];
+  if (item.kind === "hls") {
+    badges.push(el("span", { className: "badge hls", text: "HLS" }));
+    if (item.isLive) badges.push(el("span", { className: "badge warn", text: "LIVE" }));
+    if (item.encrypted) badges.push(el("span", { className: "badge warn", text: "AES-128" }));
+  } else if (item.kind === "dash") {
+    badges.push(el("span", { className: "badge dash", text: "DASH" }));
+    if (item.isLive) badges.push(el("span", { className: "badge warn", text: "LIVE" }));
+    if (item.drmProtected) badges.push(el("span", { className: "badge danger", text: "DRM" }));
+  } else {
+    badges.push(el("span", { className: "badge file", text: item.extension.toUpperCase() }));
+    if (item.height) badges.push(el("span", { className: "badge", text: `${item.height}p` }));
+    if (item.audioOnly) badges.push(el("span", { className: "badge", text: "Audio" }));
+  }
+
+  const dur = formatDuration(item.durationSec);
+  if (dur) badges.push(el("span", { className: "badge", text: dur }));
+  const estBytes = estimateVariantSizeBytes(item);
+  const sz = formatBytes(estBytes);
+  if (sz) {
+    badges.push(
+      el("span", {
+        className: "badge",
+        text: item.kind === "progressive" ? sz : `~${sz}`,
+      }),
+    );
+  }
+
+  const controls = el("div", { className: "card-controls" });
+  if (item.kind !== "progressive" && item.variants.length > 0) {
+    const select = document.createElement("select");
+    select.className = "variant-select";
+    const currentId = getSelectedVariantId(item);
+    for (const v of item.variants) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = v.label;
+      if (v.id === currentId) opt.selected = true;
+      select.append(opt);
+    }
+    select.addEventListener("change", () => {
+      selectedVariants.set(item.id, select.value);
+      render();
+    });
+    controls.append(select);
+  } else {
+    let host = "";
+    try {
+      host = new URL(item.url).hostname;
+    } catch {
+      host = item.url;
+    }
+    controls.append(el("span", { className: "url-preview", text: host, title: item.url }));
+  }
+
+  const displayTitle = getMediaTitle(item);
+  const isDrm = item.kind === "dash" && item.drmProtected;
+  const dlBtn = el("button", {
+    className: "btn btn-primary",
+    text: isDrm ? "DRM" : "Download",
+    disabled: isDrm,
+    onClick: () => {
+      void sendUiMessage<{ ok: boolean; error?: string }>({
+        type: "ui:startDownload",
+        tabId: item.tabId,
+        mediaId: item.id,
+        variantId: getSelectedVariantId(item),
+        customTitle: customTitles.get(item.id),
+      }).then((res) => {
+        if (!res.ok) {
+          showToast(res.error ?? "Download failed to start");
+        } else {
+          showToast("Download started");
+          activeTab = "downloads";
+          void refreshState();
+        }
+      });
+    },
+  });
+  controls.append(dlBtn);
+
+  const eff = getEffectiveDownloadUrl(item);
+  const sampleFilename = buildDownloadFilename({
+    template: state.settings.filenameTemplate,
+    title: displayTitle,
+    quality: eff.quality,
+    extension: eff.ext,
+  });
+
+  const footer = el("div", { className: "card-footer" }, [
+    el("div", { className: "util-row" }, [
+      el("button", {
+        className: "btn btn-ghost",
+        text: editingTitleIds.has(item.id) ? "Done" : "Rename",
+        onClick: () => {
+          if (editingTitleIds.has(item.id)) {
+            editingTitleIds.delete(item.id);
+          } else {
+            editingTitleIds.add(item.id);
+          }
+          render();
+        },
+      }),
+      el("button", {
+        className: "btn btn-ghost",
+        text: "Copy URL",
+        onClick: () => void copyText(eff.url, "URL"),
+      }),
+      el("button", {
+        className: "btn btn-ghost",
+        text: "ffmpeg",
+        title: "Copy ffmpeg command with captured headers",
+        onClick: () =>
+          void copyText(
+            buildFfmpegCommand({
+              url: eff.url,
+              audioUrl: eff.audioUrl,
+              headers: item.headers,
+              outputFilename: sampleFilename,
+            }),
+            "ffmpeg command",
+          ),
+      }),
+      el("button", {
+        className: "btn btn-ghost",
+        text: "yt-dlp",
+        title: "Copy yt-dlp command with captured headers",
+        onClick: () =>
+          void copyText(
+            buildYtDlpCommand({
+              url: item.pageUrl || eff.url,
+              headers: item.headers,
+              outputFilename: sampleFilename,
+            }),
+            "yt-dlp command",
+          ),
+      }),
+    ]),
+    el("span", { className: "badge", text: item.source }),
+  ]);
+
+  const titleNode = editingTitleIds.has(item.id)
+    ? (() => {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "rename-input";
+        input.value = displayTitle;
+        input.addEventListener("input", () => {
+          customTitles.set(item.id, input.value);
+        });
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === "Escape") {
+            editingTitleIds.delete(item.id);
+            render();
+          }
+        });
+        return input;
+      })()
+    : el("div", { className: "card-title", text: displayTitle, title: displayTitle });
+
+  return el("div", { className: "card" }, [
+    el("div", { className: "card-top" }, [
+      thumbNode,
+      el("div", { className: "card-meta" }, [titleNode, el("div", { className: "badges" }, badges)]),
+    ]),
+    controls,
+    footer,
+  ]);
+}
+
+function renderMediaTab(): HTMLElement {
+  const container = el("div", { className: "content" });
+
+  if (state.media.length === 0) {
+    container.append(
+      el("div", { className: "empty" }, [
+        el("div", { className: "empty-title", text: "No videos detected on this tab yet" }),
+        el("div", {
+          text: "Press Play on a video so VidGrab captures the HLS/DASH manifest or MP4 stream, or click Rescan.",
+        }),
+        el("button", {
+          className: "btn",
+          text: "Rescan Page",
+          onClick: () => {
+            if (currentTabId >= 0) {
+              void sendUiMessage({ type: "ui:rescanTab", tabId: currentTabId }).then(() =>
+                showToast("Rescanned page"),
+              );
+            }
+          },
+        }),
+      ]),
+    );
+    return container;
+  }
+
+  for (const item of state.media) {
+    container.append(renderMediaCard(item));
+  }
+  return container;
+}
+
+function renderDownloadCard(task: DownloadTask): HTMLElement {
+  const pct = Math.round(task.progress * 100);
+  const isActive = task.status === "queued" || task.status === "fetching" || task.status === "muxing" || task.status === "saving";
+
+  const statusText =
+    task.status === "fetching" && task.totalSegments
+      ? `Fetching ${task.completedSegments ?? 0}/${task.totalSegments} segments`
+      : task.status === "muxing"
+        ? "Remuxing to MP4..."
+        : task.status === "saving"
+          ? "Saving file..."
+          : task.status.toUpperCase();
+
+  const fill = el("div", { className: "progress-fill" });
+  fill.style.width = `${pct}%`;
+
+  return el("div", { className: "card" }, [
+    el("div", { className: "card-top" }, [
+      el("div", { className: "card-meta" }, [
+        el("div", { className: "card-title", text: task.filename, title: task.filename }),
+        el("div", { className: "progress-meta" }, [
+          el("span", { text: statusText }),
+          el("span", { text: `${formatBytes(task.downloadedBytes) || "0 B"} · ${pct}%` }),
+        ]),
+      ]),
+      isActive
+        ? el("button", {
+            className: "btn btn-danger",
+            text: "Cancel",
+            onClick: () => {
+              void sendUiMessage({ type: "ui:cancelDownload", downloadId: task.id });
+            },
+          })
+        : null,
+    ]),
+    el("div", { className: "progress-track" }, [fill]),
+    task.error ? el("div", { className: "error-text", text: task.error }) : null,
+  ]);
+}
+
+function renderDownloadsTab(): HTMLElement {
+  const container = el("div", { className: "content" });
+
+  const active = state.downloads.filter(
+    (d) => d.status === "queued" || d.status === "fetching" || d.status === "muxing" || d.status === "saving",
+  );
+
+  if (active.length > 0) {
+    container.append(el("div", { className: "section-heading" }, [el("span", { text: "Active" })]));
+    for (const d of active) {
+      container.append(renderDownloadCard(d));
+    }
+  }
+
+  const historyHeading = el("div", { className: "section-heading" }, [
+    el("span", { text: `History (${state.history.length})` }),
+    state.history.length > 0
+      ? el("button", {
+          className: "btn btn-ghost",
+          text: "Clear history",
+          onClick: () => void sendUiMessage({ type: "ui:clearHistory" }).then(() => refreshState()),
+        })
+      : null,
+  ]);
+  container.append(historyHeading);
+
+  if (state.history.length === 0 && active.length === 0) {
+    container.append(
+      el("div", { className: "empty" }, [
+        el("div", { className: "empty-title", text: "No downloads yet" }),
+        el("div", { text: "Completed and active downloads will show up here." }),
+      ]),
+    );
+    return container;
+  }
+
+  for (const h of state.history) {
+    const badgeClass = h.status === "completed" ? "badge file" : h.status === "cancelled" ? "badge warn" : "badge danger";
+    const timeStr = new Date(h.completedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    container.append(
+      el("div", { className: "card" }, [
+        el("div", { className: "card-top" }, [
+          el("div", { className: "card-meta" }, [
+            el("div", { className: "card-title", text: h.filename, title: h.filename }),
+            el("div", { className: "badges" }, [
+              el("span", { className: badgeClass, text: h.status }),
+              h.variantLabel ? el("span", { className: "badge", text: h.variantLabel }) : null,
+              h.sizeBytes > 0 ? el("span", { className: "badge", text: formatBytes(h.sizeBytes) }) : null,
+              el("span", { className: "badge", text: timeStr }),
+            ]),
+          ]),
+          h.status === "completed" && h.chromeDownloadId !== undefined
+            ? el("button", {
+                className: "btn",
+                text: "Show",
+                title: "Reveal downloaded file in Finder",
+                onClick: () => {
+                  void sendUiMessage({
+                    type: "ui:showDownload",
+                    chromeDownloadId: h.chromeDownloadId!,
+                  });
+                },
+              })
+            : null,
+        ]),
+        h.error ? el("div", { className: "error-text", text: h.error }) : null,
+      ]),
+    );
+  }
+
+  return container;
+}
+
+function updateSetting(patch: Partial<UserSettings>): void {
+  void sendUiMessage<{ ok: boolean; settings: UserSettings }>({
+    type: "ui:updateSettings",
+    patch,
+  }).then((res) => {
+    if (res.ok) {
+      state = { ...state, settings: res.settings };
+      showToast("Saved");
+    }
+  });
+}
+
+function renderSettingsTab(): HTMLElement {
+  const container = el("div", { className: "content" });
+
+  // Filename template
+  const tplInput = document.createElement("input");
+  tplInput.type = "text";
+  tplInput.className = "text-input";
+  tplInput.value = state.settings.filenameTemplate;
+  tplInput.addEventListener("change", () => {
+    updateSetting({ filenameTemplate: tplInput.value.trim() || DEFAULT_SETTINGS.filenameTemplate });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Filename template" }),
+      el("div", { className: "setting-help", text: "Tokens: {title}, {quality}, {host}, {date}" }),
+      tplInput,
+    ]),
+  );
+
+  // Concurrency
+  const concInput = document.createElement("input");
+  concInput.type = "number";
+  concInput.min = "1";
+  concInput.max = "16";
+  concInput.className = "text-input";
+  concInput.value = String(state.settings.concurrency);
+  concInput.addEventListener("change", () => {
+    const val = Math.max(1, Math.min(16, Number.parseInt(concInput.value, 10) || 6));
+    updateSetting({ concurrency: val });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Parallel segment downloads (1–16)" }),
+      el("div", { className: "setting-help", text: "Higher values speed up HLS/DASH fetches." }),
+      concInput,
+    ]),
+  );
+
+  // Min progressive file size
+  const minKbInput = document.createElement("input");
+  minKbInput.type = "number";
+  minKbInput.min = "0";
+  minKbInput.max = "50000";
+  minKbInput.className = "text-input";
+  minKbInput.value = String(Math.round(state.settings.minProgressiveBytes / 1024));
+  minKbInput.addEventListener("change", () => {
+    const kb = Math.max(0, Number.parseInt(minKbInput.value, 10) || 0);
+    updateSetting({ minProgressiveBytes: kb * 1024 });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Minimum direct file size (KB)" }),
+      el("div", { className: "setting-help", text: "Skips tiny UI animations, ads, and probe chunks." }),
+      minKbInput,
+    ]),
+  );
+
+  // Remux HLS TS -> MP4
+  const remuxCheck = document.createElement("input");
+  remuxCheck.type = "checkbox";
+  remuxCheck.checked = state.settings.preferMp4Remux;
+  remuxCheck.addEventListener("change", () => {
+    updateSetting({ preferMp4Remux: remuxCheck.checked });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Remux HLS (.ts) to MP4" }),
+        el("div", { className: "setting-help", text: "Converts MPEG-TS streams to native .mp4 cleanly." }),
+      ]),
+      remuxCheck,
+    ]),
+  );
+
+  // Side panel mode
+  const sideCheck = document.createElement("input");
+  sideCheck.type = "checkbox";
+  sideCheck.checked = state.settings.openInSidePanel;
+  sideCheck.addEventListener("change", () => {
+    updateSetting({ openInSidePanel: sideCheck.checked });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Open toolbar click in Side Panel" }),
+        el("div", { className: "setting-help", text: "Keeps VidGrab docked beside the video." }),
+      ]),
+      sideCheck,
+    ]),
+  );
+
+  return container;
+}
+
+function render(): void {
+  const root = document.getElementById("app");
+  if (!root) return;
+
+  const activeDownloadCount = state.downloads.filter(
+    (d) => d.status === "queued" || d.status === "fetching" || d.status === "muxing" || d.status === "saving",
+  ).length;
+
+  const logo = document.createElement("img");
+  logo.src = "../icons/icon-48.png";
+  logo.alt = "VidGrab";
+
+  const header = el("header", { className: "header" }, [
+    el("div", { className: "brand" }, [logo, el("span", { text: "VidGrab" })]),
+    el("div", { className: "header-actions" }, [
+      el("button", {
+        className: "btn btn-ghost",
+        text: "Rescan",
+        onClick: () => {
+          if (currentTabId >= 0) {
+            void sendUiMessage({ type: "ui:rescanTab", tabId: currentTabId }).then(() =>
+              showToast("Rescanned page"),
+            );
+          }
+        },
+      }),
+      el("button", {
+        className: "btn btn-ghost",
+        text: "Clear",
+        onClick: () => {
+          if (currentTabId >= 0) {
+            void sendUiMessage({ type: "ui:clearTabMedia", tabId: currentTabId }).then(() =>
+              refreshState(),
+            );
+          }
+        },
+      }),
+    ]),
+  ]);
+
+  const tabBar = el("nav", { className: "tabs" }, [
+    el(
+      "button",
+      {
+        className: `tab-btn${activeTab === "media" ? " active" : ""}`,
+        onClick: () => {
+          activeTab = "media";
+          render();
+        },
+      },
+      [
+        "Media",
+        state.media.length > 0
+          ? el("span", { className: "pill-count", text: String(state.media.length) })
+          : null,
+      ],
+    ),
+    el(
+      "button",
+      {
+        className: `tab-btn${activeTab === "downloads" ? " active" : ""}`,
+        onClick: () => {
+          activeTab = "downloads";
+          render();
+        },
+      },
+      [
+        "Downloads",
+        activeDownloadCount > 0
+          ? el("span", { className: "pill-count", text: String(activeDownloadCount) })
+          : null,
+      ],
+    ),
+    el("button", {
+      className: `tab-btn${activeTab === "settings" ? " active" : ""}`,
+      text: "Settings",
+      onClick: () => {
+        activeTab = "settings";
+        render();
+      },
+    }),
+  ]);
+
+  const body =
+    activeTab === "media"
+      ? renderMediaTab()
+      : activeTab === "downloads"
+        ? renderDownloadsTab()
+        : renderSettingsTab();
+
+  const activeTabInfo = (() => {
+    if (!state.tabTitle && !state.tabUrl) return null;
+    let host = "";
+    try {
+      host = state.tabUrl ? new URL(state.tabUrl).hostname : "";
+    } catch {
+      host = state.tabUrl;
+    }
+    const fav = state.tabFavIconUrl
+      ? (() => {
+          const img = document.createElement("img");
+          img.className = "tab-favicon";
+          img.src = state.tabFavIconUrl;
+          img.alt = "";
+          img.addEventListener("error", () => img.remove());
+          return img;
+        })()
+      : null;
+
+    return el("div", { className: "tab-bar-info" }, [
+      fav,
+      el("div", { className: "tab-title-wrap" }, [
+        el("div", {
+          className: "tab-title-text",
+          text: state.tabTitle || host || "Active Tab",
+          title: state.tabTitle,
+        }),
+        host ? el("div", { className: "tab-host-text", text: host, title: state.tabUrl }) : null,
+      ]),
+      state.tabTitle
+        ? el("button", {
+            className: "btn btn-ghost",
+            text: "Copy",
+            title: "Copy current tab title",
+            onClick: () => void copyText(state.tabTitle, "tab title"),
+          })
+        : null,
+    ]);
+  })();
+
+  const shell = el("div", { className: "shell" }, [
+    header,
+    activeTabInfo,
+    tabBar,
+    body,
+    toastMessage ? el("div", { className: "toast", text: toastMessage }) : null,
+  ]);
+
+  root.replaceChildren(shell);
+}
+
+// Listen for real-time updates from the service worker
+chrome.runtime.onMessage.addListener((raw: unknown) => {
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    (raw as { type?: unknown }).type === "service:stateUpdated"
+  ) {
+    const tabId = (raw as { tabId?: number }).tabId;
+    if (tabId === undefined || tabId === currentTabId) {
+      void refreshState();
+    }
+  }
+});
+
+// Keep side panel synced when user switches tabs
+chrome.tabs.onActivated.addListener(() => {
+  void refreshState();
+});
+
+void refreshState();

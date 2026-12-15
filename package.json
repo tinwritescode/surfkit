@@ -1,0 +1,25 @@
+{
+  "name": "vidgrab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Open-source Brave/Chrome MV3 video & stream downloader extension (HLS, DASH, progressive media) with zero telemetry or paywalls.",
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "watch": "tsx scripts/build.ts --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "dependencies": {
+    "mux.js": "^7.0.3"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.33",
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.4",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
