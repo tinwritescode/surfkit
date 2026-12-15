@@ -158,6 +158,39 @@ export const DEFAULT_PAGER_SETTINGS: PagerSettings = {
   position: { right: 20, bottom: 20 },
 };
 
+// ---------- Video Controller (Speed + PiP) types ----------
+
+export interface VideoControllerSettings {
+  readonly enabled: boolean;
+  readonly showOverlay: boolean;
+  readonly keyboardShortcuts: boolean;
+  readonly speedStep: number;
+  readonly seekSeconds: number;
+  readonly rememberPerHost: boolean;
+  readonly hostRates: Readonly<Record<string, number>>;
+  readonly mutedHosts: readonly string[];
+}
+
+export const DEFAULT_VIDEO_CONTROLLER_SETTINGS: VideoControllerSettings = {
+  enabled: true,
+  showOverlay: true,
+  keyboardShortcuts: true,
+  speedStep: 0.25,
+  seekSeconds: 5,
+  rememberPerHost: true,
+  hostRates: {},
+  mutedHosts: [],
+};
+
+export interface VideoControlState {
+  readonly hasVideo: boolean;
+  readonly playbackRate: number;
+  readonly paused: boolean;
+  readonly pipActive: boolean;
+  readonly pipSupported: boolean;
+  readonly videoCount: number;
+}
+
 export interface UserSettings {
   readonly minProgressiveBytes: number;
   readonly concurrency: number;
@@ -165,12 +198,14 @@ export interface UserSettings {
   readonly openInSidePanel: boolean;
   readonly preferMp4Remux: boolean;
   readonly pager: PagerSettings;
+  readonly videoController: VideoControllerSettings;
 }
 
-export type UserSettingsPatch = Partial<Omit<UserSettings, "pager">> & {
+export type UserSettingsPatch = Partial<Omit<UserSettings, "pager" | "videoController">> & {
   readonly pager?: Partial<Omit<PagerSettings, "position">> & {
     readonly position?: Partial<OverlayPosition>;
   };
+  readonly videoController?: Partial<VideoControllerSettings>;
 };
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -180,6 +215,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   openInSidePanel: false,
   preferMp4Remux: true,
   pager: DEFAULT_PAGER_SETTINGS,
+  videoController: DEFAULT_VIDEO_CONTROLLER_SETTINGS,
 };
 
 export interface PageMetadata {
@@ -219,17 +255,27 @@ export type UiToServiceMessage =
   | { readonly type: "ui:updateSettings"; readonly patch: UserSettingsPatch }
   | { readonly type: "ui:rescanTab"; readonly tabId: number }
   | { readonly type: "ui:stepPage"; readonly tabId: number; readonly delta: number }
-  | { readonly type: "ui:jumpPage"; readonly tabId: number; readonly page: number };
+  | { readonly type: "ui:jumpPage"; readonly tabId: number; readonly page: number }
+  | { readonly type: "ui:videoSetRate"; readonly tabId: number; readonly rate: number }
+  | { readonly type: "ui:videoStepRate"; readonly tabId: number; readonly delta: number }
+  | { readonly type: "ui:videoTogglePip"; readonly tabId: number };
 
 export type ContentToServiceMessage =
   | { readonly type: "content:pageMeta"; readonly meta: PageMetadata }
   | { readonly type: "content:mediaFound"; readonly items: readonly DetectedDomMedia[]; readonly meta?: PageMetadata }
-  | { readonly type: "pager:updateState"; readonly state: PaginationState | null };
+  | { readonly type: "pager:updateState"; readonly state: PaginationState | null }
+  | { readonly type: "video:updateState"; readonly state: VideoControlState };
 
 export type ServiceToContentPagerMessage =
   | { readonly type: "pager:getState" }
   | { readonly type: "pager:step"; readonly delta: number }
   | { readonly type: "pager:jump"; readonly page: number };
+
+export type ServiceToContentVideoMessage =
+  | { readonly type: "video:getState" }
+  | { readonly type: "video:setRate"; readonly rate: number }
+  | { readonly type: "video:stepRate"; readonly delta: number }
+  | { readonly type: "video:togglePip" };
 
 export interface ContentPagerStatus {
   readonly url: string;
@@ -302,6 +348,7 @@ export interface TabPanelState {
   readonly tabUrl: string;
   readonly tabFavIconUrl?: string;
   readonly pagerState: PaginationState | null;
+  readonly videoState: VideoControlState | null;
   readonly media: readonly MediaItem[];
   readonly downloads: readonly DownloadTask[];
   readonly history: readonly DownloadHistoryEntry[];
@@ -317,6 +364,7 @@ export type RuntimeMessage =
   | UiToServiceMessage
   | ContentToServiceMessage
   | ServiceToContentPagerMessage
+  | ServiceToContentVideoMessage
   | ServiceToOffscreenMessage
   | OffscreenToServiceMessage
   | ServiceBroadcastMessage;

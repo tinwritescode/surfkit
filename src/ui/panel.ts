@@ -10,6 +10,7 @@ import {
 import { buildDownloadFilename, formatBytes, formatDuration } from "../shared/filename.ts";
 import { buildFfmpegCommand, buildYtDlpCommand } from "../shared/commands.ts";
 import { canStepNext, canStepPrev } from "../shared/pagination.ts";
+import { formatPlaybackRate, SPEED_PRESETS } from "../shared/video-speed.ts";
 
 type ActiveTab = "media" | "downloads" | "settings";
 
@@ -20,6 +21,7 @@ let state: TabPanelState = {
   tabTitle: "",
   tabUrl: "",
   pagerState: null,
+  videoState: null,
   media: [],
   downloads: [],
   history: [],
@@ -485,6 +487,122 @@ function updateSetting(patch: UserSettingsPatch): void {
 function renderSettingsTab(): HTMLElement {
   const container = el("div", { className: "content" });
 
+  // ---------- Video Controller (Speed + PiP) settings ----------
+  container.append(
+    el("div", { className: "section-heading" }, [el("span", { text: "Video Speed & PiP" })]),
+  );
+
+  const vcEnableCheck = document.createElement("input");
+  vcEnableCheck.type = "checkbox";
+  vcEnableCheck.checked = state.settings.videoController.enabled;
+  vcEnableCheck.addEventListener("change", () => {
+    updateSetting({ videoController: { enabled: vcEnableCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Enable Video Speed & PiP" }),
+        el("div", { className: "setting-help", text: "Speed controls and Picture-in-Picture on HTML5 videos." }),
+      ]),
+      vcEnableCheck,
+    ]),
+  );
+
+  const vcOverlayCheck = document.createElement("input");
+  vcOverlayCheck.type = "checkbox";
+  vcOverlayCheck.checked = state.settings.videoController.showOverlay;
+  vcOverlayCheck.addEventListener("change", () => {
+    updateSetting({ videoController: { showOverlay: vcOverlayCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Hover overlay on videos" }),
+        el("div", { className: "setting-help", text: "Shows compact − 1.0× + PiP pill on hover." }),
+      ]),
+      vcOverlayCheck,
+    ]),
+  );
+
+  const vcKeysCheck = document.createElement("input");
+  vcKeysCheck.type = "checkbox";
+  vcKeysCheck.checked = state.settings.videoController.keyboardShortcuts;
+  vcKeysCheck.addEventListener("change", () => {
+    updateSetting({ videoController: { keyboardShortcuts: vcKeysCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Video keyboard shortcuts" }),
+        el("div", { className: "setting-help", text: "S slower · D faster · R reset · Z/X seek · P PiP" }),
+      ]),
+      vcKeysCheck,
+    ]),
+  );
+
+  const vcRememberCheck = document.createElement("input");
+  vcRememberCheck.type = "checkbox";
+  vcRememberCheck.checked = state.settings.videoController.rememberPerHost;
+  vcRememberCheck.addEventListener("change", () => {
+    updateSetting({ videoController: { rememberPerHost: vcRememberCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Remember speed per site" }),
+        el("div", { className: "setting-help", text: "Applies your last chosen speed automatically on each domain." }),
+      ]),
+      vcRememberCheck,
+    ]),
+  );
+
+  const vcStepInput = document.createElement("input");
+  vcStepInput.type = "number";
+  vcStepInput.min = "0.05";
+  vcStepInput.max = "2";
+  vcStepInput.step = "0.05";
+  vcStepInput.className = "text-input";
+  vcStepInput.value = String(state.settings.videoController.speedStep);
+  vcStepInput.addEventListener("change", () => {
+    const val = Math.max(0.05, Math.min(2, Number.parseFloat(vcStepInput.value) || 0.25));
+    updateSetting({ videoController: { speedStep: Math.round(val * 100) / 100 } });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Speed step increment" }),
+      el("div", { className: "setting-help", text: "Default 0.25× per S / D press." }),
+      vcStepInput,
+    ]),
+  );
+
+  let vcHost = "";
+  try {
+    vcHost = state.tabUrl ? new URL(state.tabUrl).hostname : "";
+  } catch {
+    vcHost = "";
+  }
+  if (vcHost) {
+    const vcMuteCheck = document.createElement("input");
+    vcMuteCheck.type = "checkbox";
+    vcMuteCheck.checked = state.settings.videoController.mutedHosts.includes(vcHost);
+    vcMuteCheck.addEventListener("change", () => {
+      const muted = vcMuteCheck.checked;
+      const nextHosts = muted
+        ? Array.from(new Set([...state.settings.videoController.mutedHosts, vcHost]))
+        : state.settings.videoController.mutedHosts.filter((h) => h !== vcHost);
+      updateSetting({ videoController: { mutedHosts: nextHosts } });
+    });
+    container.append(
+      el("div", { className: "setting-row setting-row-inline" }, [
+        el("div", {}, [
+          el("div", { className: "setting-label", text: `Mute video overlay on ${vcHost}` }),
+          el("div", { className: "setting-help", text: "Disables hover pill & S/D/R/P shortcuts on this domain." }),
+        ]),
+        vcMuteCheck,
+      ]),
+    );
+  }
+
   // ---------- Page Stepper settings ----------
   container.append(el("div", { className: "section-heading" }, [el("span", { text: "Page Stepper" })]));
 
@@ -901,9 +1019,89 @@ function render(): void {
     ]);
   })();
 
+  const videoStrip = (() => {
+    const vs = state.videoState;
+    if (!vs?.hasVideo || !state.settings.videoController.enabled) return null;
+
+    const slowerBtn = el("button", {
+      className: "btn pager-step-btn",
+      text: "−",
+      title: `Slower (-${state.settings.videoController.speedStep}×)`,
+      onClick: () => {
+        if (currentTabId >= 0) {
+          void sendUiMessage({
+            type: "ui:videoStepRate",
+            tabId: currentTabId,
+            delta: -state.settings.videoController.speedStep,
+          }).then(() => void refreshState());
+        }
+      },
+    });
+
+    const fasterBtn = el("button", {
+      className: "btn pager-step-btn",
+      text: "+",
+      title: `Faster (+${state.settings.videoController.speedStep}×)`,
+      onClick: () => {
+        if (currentTabId >= 0) {
+          void sendUiMessage({
+            type: "ui:videoStepRate",
+            tabId: currentTabId,
+            delta: state.settings.videoController.speedStep,
+          }).then(() => void refreshState());
+        }
+      },
+    });
+
+    const pipBtn = vs.pipSupported
+      ? el("button", {
+          className: vs.pipActive ? "btn btn-primary" : "btn",
+          text: vs.pipActive ? "Exit PiP" : "PiP",
+          title: "Toggle Picture-in-Picture",
+          onClick: () => {
+            if (currentTabId >= 0) {
+              void sendUiMessage({
+                type: "ui:videoTogglePip",
+                tabId: currentTabId,
+              }).then(() => void refreshState());
+            }
+          },
+        })
+      : null;
+
+    const presetBtns = SPEED_PRESETS.map((rate) => {
+      const isActive = Math.abs(vs.playbackRate - rate) < 0.01;
+      return el("button", {
+        className: isActive ? "btn preset-btn active" : "btn preset-btn",
+        text: `${rate}×`,
+        onClick: () => {
+          if (currentTabId >= 0) {
+            void sendUiMessage({
+              type: "ui:videoSetRate",
+              tabId: currentTabId,
+              rate,
+            }).then(() => void refreshState());
+          }
+        },
+      });
+    });
+
+    return el("div", { className: "video-strip" }, [
+      el("div", { className: "video-strip-top" }, [
+        el("div", { className: "pager-strip-left" }, [
+          el("span", { className: "badge file", text: "VIDEO" }),
+          el("span", { className: "rate-pill", text: formatPlaybackRate(vs.playbackRate) }),
+        ]),
+        el("div", { className: "pager-strip-controls" }, [slowerBtn, fasterBtn, pipBtn]),
+      ]),
+      el("div", { className: "video-strip-presets" }, presetBtns),
+    ]);
+  })();
+
   const shell = el("div", { className: "shell" }, [
     header,
     activeTabInfo,
+    videoStrip,
     pagerStrip,
     tabBar,
     body,

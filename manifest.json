@@ -61,6 +61,13 @@
       "run_at": "document_idle",
       "world": "ISOLATED",
       "js": ["content/pager.js"]
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "js": ["content/video-controller.js"]
     }
   ],
   "commands": {
@@ -90,6 +97,9 @@
         "default": "Alt+Right",
         "mac": "Alt+Right"
       }
+    },
+    "toggle-pip": {
+      "description": "Video Controller: Toggle Picture-in-Picture"
     }
   }
 }

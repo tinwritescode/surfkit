@@ -10,11 +10,13 @@ import {
   type PaginationState,
   type ServiceBroadcastMessage,
   type ServiceToContentPagerMessage,
+  type ServiceToContentVideoMessage,
   type ServiceToOffscreenMessage,
   type TabPanelState,
   type UiToServiceMessage,
   type UserSettings,
   type UserSettingsPatch,
+  type VideoControlState,
 } from "../shared/types.ts";
 import { filterReplayHeaders } from "../shared/headers.ts";
 import { buildDownloadFilename } from "../shared/filename.ts";
@@ -36,6 +38,7 @@ const OFFSCREEN_IDLE_CLOSE_MS = 30_000;
 const headerCache = new RequestHeaderCache();
 const tabStore = new TabMediaStore();
 const pagerByTab = new Map<number, PaginationState | null>();
+const videoFrameByTab = new Map<number, { readonly frameId: number; readonly state: VideoControlState }>();
 
 const downloads = new Map<string, DownloadTask>();
 const downloadDnrRules = new Map<string, number[]>();
@@ -182,6 +185,56 @@ async function stepTabPage(tabId: number, delta: number): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function sendToVideoFrame(
+  tabId: number,
+  msg: ServiceToContentVideoMessage,
+): Promise<{ ok: boolean; state?: VideoControlState }> {
+  if (tabId < 0) return { ok: false };
+  const known = videoFrameByTab.get(tabId);
+  const frameIds = known ? [known.frameId, 0] : [0];
+  const tried = new Set<number>();
+
+  for (const frameId of frameIds) {
+    if (tried.has(frameId)) continue;
+    tried.add(frameId);
+    try {
+      const res = (await chrome.tabs.sendMessage(tabId, msg, { frameId })) as
+        | { ok?: boolean; state?: VideoControlState }
+        | undefined;
+      if (res?.ok) {
+        if (res.state) {
+          videoFrameByTab.set(tabId, { frameId, state: res.state });
+          broadcastUpdate(tabId);
+        }
+        return { ok: true, state: res.state };
+      }
+    } catch {
+      // frame may have navigated or closed
+    }
+  }
+  return { ok: false };
+}
+
+async function resolveTabVideoState(tabId: number): Promise<VideoControlState | null> {
+  if (!settings.videoController.enabled || tabId < 0) return null;
+  const cached = videoFrameByTab.get(tabId);
+  if (cached?.state.hasVideo) return cached.state;
+  try {
+    const state = (await chrome.tabs.sendMessage(
+      tabId,
+      { type: "video:getState" } satisfies ServiceToContentVideoMessage,
+      { frameId: cached?.frameId ?? 0 },
+    )) as VideoControlState | undefined;
+    if (state?.hasVideo) {
+      videoFrameByTab.set(tabId, { frameId: cached?.frameId ?? 0, state });
+      return state;
+    }
+  } catch {
+    // content script unavailable on internal browser pages
+  }
+  return cached?.state.hasVideo ? cached.state : null;
 }
 
 async function jumpTabPage(tabId: number, page: number): Promise<boolean> {
@@ -945,6 +998,7 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   void initPromise.then(() => {
     tabStore.clearTab(details.tabId);
     pagerByTab.set(details.tabId, detectPaginationFromUrl(details.url));
+    videoFrameByTab.delete(details.tabId);
     scheduleSessionPersist();
     void updateBadge(details.tabId);
     broadcastUpdate(details.tabId);
@@ -977,6 +1031,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   void initPromise.then(() => {
     tabStore.clearTab(tabId);
     pagerByTab.delete(tabId);
+    videoFrameByTab.delete(tabId);
     scheduleSessionPersist();
   });
 });
@@ -1050,6 +1105,14 @@ chrome.commands.onCommand.addListener((command) => {
       const delta = command === "next-page" ? settings.pager.stepSize : -settings.pager.stepSize;
       await stepTabPage(tab.id, delta);
     });
+    return;
+  }
+  if (command === "toggle-pip") {
+    void initPromise.then(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id === undefined) return;
+      await sendToVideoFrame(tab.id, { type: "video:togglePip" });
+    });
   }
 });
 
@@ -1085,12 +1148,29 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
     return false;
   }
 
-  // Messages from content scripts (media detector & page stepper)
-  if (type.startsWith("content:") || type === "pager:updateState") {
+  // Messages from content scripts (media detector, page stepper, video controller)
+  if (type.startsWith("content:") || type === "pager:updateState" || type === "video:updateState") {
     const tabId = sender.tab?.id;
     const frameId = sender.frameId ?? 0;
     if (tabId === undefined || tabId < 0) return false;
     const msg = raw as ContentToServiceMessage;
+    if (msg.type === "video:updateState") {
+      const prev = videoFrameByTab.get(tabId);
+      // Prefer frames that actually have a video (or the currently active playing frame)
+      if (
+        msg.state.hasVideo ||
+        !prev ||
+        prev.frameId === frameId
+      ) {
+        if (msg.state.hasVideo) {
+          videoFrameByTab.set(tabId, { frameId, state: msg.state });
+        } else if (prev?.frameId === frameId) {
+          videoFrameByTab.delete(tabId);
+        }
+        broadcastUpdate(tabId);
+      }
+      return false;
+    }
     if (msg.type === "pager:updateState") {
       if (frameId === 0) {
         void initPromise.then(() => {
@@ -1128,19 +1208,41 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
       switch (msg.type) {
         case "ui:getState": {
           const liveTab = await getLiveTabInfo(msg.tabId);
-          const pagerState = await resolveTabPagerState(msg.tabId, liveTab.pageUrl);
+          const [pagerState, videoState] = await Promise.all([
+            resolveTabPagerState(msg.tabId, liveTab.pageUrl),
+            resolveTabVideoState(msg.tabId),
+          ]);
           const state: TabPanelState = {
             tabId: msg.tabId,
             tabTitle: liveTab.title,
             tabUrl: liveTab.pageUrl,
             tabFavIconUrl: liveTab.favIconUrl,
             pagerState,
+            videoState,
             media: tabStore.getTabMedia(msg.tabId),
             downloads: Array.from(downloads.values()).sort((a, b) => b.startedAt - a.startedAt),
             history,
             settings,
           };
           sendResponse(state);
+          return;
+        }
+        case "ui:videoSetRate": {
+          const res = await sendToVideoFrame(msg.tabId, { type: "video:setRate", rate: msg.rate });
+          sendResponse(res);
+          return;
+        }
+        case "ui:videoStepRate": {
+          const res = await sendToVideoFrame(msg.tabId, {
+            type: "video:stepRate",
+            delta: msg.delta,
+          });
+          sendResponse(res);
+          return;
+        }
+        case "ui:videoTogglePip": {
+          const res = await sendToVideoFrame(msg.tabId, { type: "video:togglePip" });
+          sendResponse(res);
           return;
         }
         case "ui:stepPage": {

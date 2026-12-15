@@ -1,6 +1,6 @@
 # SurfKit
 
-All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web browsing toolkit — combining a full-featured **Media Grabber** and a smart **Page Stepper** in a single lightweight extension.
+All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web browsing toolkit — combining **Media Grabber**, **Page Stepper**, and **Video Speed & Picture-in-Picture** in a single lightweight extension.
 
 ## Tools Included
 
@@ -23,6 +23,11 @@ All-in-one, open-source, zero-telemetry **Brave / Chrome Manifest V3** web brows
   - Path segments (`/page/2`, `/pages/2`, `/p/2`) and `rel="next"` / `rel="prev"` fallback.
 - **Floating Shadow DOM `‹ 2 ›` pill:** Draggable anywhere on-page (position persisted), click the page number to type & jump directly to any page.
 - **Quick Pager Strip & Shortcuts:** Built into the SurfKit popup/side panel, plus `Alt + ←` / `Alt + →` (and optional plain `←` / `→`), configurable step size, and per-domain hide toggle.
+
+### 3. Video Speed Controller & Picture-in-Picture
+- **Hover-reveal Shadow DOM pill** on any HTML5 `<video>` (including inside embedded player iframes): `−`, clickable `1.0×` reset/restore badge, `+`, and `PiP` button (automatically clears `disablePictureInPicture`).
+- **Keyboard shortcuts:** `S` slower, `D` faster, `R` reset/restore `1.0×`, `Z`/`X` seek `±5s`, `P` / `Alt+P` toggle Picture-in-Picture (ignored while typing in inputs).
+- **Per-site speed memory & Popup/Side Panel Video Strip:** Quick speed presets (`0.5×`–`3×`), `−`/`+`, and one-click `PiP` directly from the SurfKit popup or side panel.
 
 ## Build & Load into Brave
 

@@ -1,6 +1,7 @@
 import {
   DEFAULT_PAGER_SETTINGS,
   DEFAULT_SETTINGS,
+  DEFAULT_VIDEO_CONTROLLER_SETTINGS,
   type UserSettings,
   type UserSettingsPatch,
 } from "./types.ts";
@@ -13,7 +14,7 @@ export function mergeUserSettings(
   patch: UserSettingsPatch | undefined,
 ): UserSettings {
   if (!patch) return base;
-  const { pager: pagerPatch, ...topPatch } = patch;
+  const { pager: pagerPatch, videoController: vcPatch, ...topPatch } = patch;
   return {
     ...base,
     ...topPatch,
@@ -29,6 +30,17 @@ export function mergeUserSettings(
       mutedHosts: Array.isArray(pagerPatch?.mutedHosts)
         ? pagerPatch.mutedHosts
         : base.pager.mutedHosts,
+    },
+    videoController: {
+      ...DEFAULT_VIDEO_CONTROLLER_SETTINGS,
+      ...base.videoController,
+      ...(vcPatch ?? {}),
+      hostRates: vcPatch?.hostRates
+        ? { ...base.videoController.hostRates, ...vcPatch.hostRates }
+        : base.videoController.hostRates,
+      mutedHosts: Array.isArray(vcPatch?.mutedHosts)
+        ? vcPatch.mutedHosts
+        : base.videoController.mutedHosts,
     },
   };
 }
