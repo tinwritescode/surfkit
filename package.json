@@ -1,9 +1,9 @@
 {
-  "name": "vidgrab",
+  "name": "surfkit",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Open-source Brave/Chrome MV3 video & stream downloader extension (HLS, DASH, progressive media) with zero telemetry or paywalls.",
+  "description": "All-in-one Brave/Chrome MV3 browsing toolkit: HLS/DASH/MP4 video downloader with in-browser muxing + smart < > page stepper.",
   "scripts": {
     "build": "tsx scripts/build.ts",
     "watch": "tsx scripts/build.ts --watch",

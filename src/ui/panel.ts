@@ -5,9 +5,11 @@ import {
   type TabPanelState,
   type UiToServiceMessage,
   type UserSettings,
+  type UserSettingsPatch,
 } from "../shared/types.ts";
 import { buildDownloadFilename, formatBytes, formatDuration } from "../shared/filename.ts";
 import { buildFfmpegCommand, buildYtDlpCommand } from "../shared/commands.ts";
+import { canStepNext, canStepPrev } from "../shared/pagination.ts";
 
 type ActiveTab = "media" | "downloads" | "settings";
 
@@ -17,6 +19,7 @@ let state: TabPanelState = {
   tabId: -1,
   tabTitle: "",
   tabUrl: "",
+  pagerState: null,
   media: [],
   downloads: [],
   history: [],
@@ -330,7 +333,7 @@ function renderMediaTab(): HTMLElement {
       el("div", { className: "empty" }, [
         el("div", { className: "empty-title", text: "No videos detected on this tab yet" }),
         el("div", {
-          text: "Press Play on a video so VidGrab captures the HLS/DASH manifest or MP4 stream, or click Rescan.",
+          text: "Press Play on a video so SurfKit captures the HLS/DASH manifest or MP4 stream, or click Rescan.",
         }),
         el("button", {
           className: "btn",
@@ -467,7 +470,7 @@ function renderDownloadsTab(): HTMLElement {
   return container;
 }
 
-function updateSetting(patch: Partial<UserSettings>): void {
+function updateSetting(patch: UserSettingsPatch): void {
   void sendUiMessage<{ ok: boolean; settings: UserSettings }>({
     type: "ui:updateSettings",
     patch,
@@ -481,6 +484,122 @@ function updateSetting(patch: Partial<UserSettings>): void {
 
 function renderSettingsTab(): HTMLElement {
   const container = el("div", { className: "content" });
+
+  // ---------- Page Stepper settings ----------
+  container.append(el("div", { className: "section-heading" }, [el("span", { text: "Page Stepper" })]));
+
+  const pagerEnableCheck = document.createElement("input");
+  pagerEnableCheck.type = "checkbox";
+  pagerEnableCheck.checked = state.settings.pager.enabled;
+  pagerEnableCheck.addEventListener("change", () => {
+    updateSetting({ pager: { enabled: pagerEnableCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Enable Page Stepper" }),
+        el("div", { className: "setting-help", text: "Detect ?page=N, /page/N, and page-1 links." }),
+      ]),
+      pagerEnableCheck,
+    ]),
+  );
+
+  const floatCheck = document.createElement("input");
+  floatCheck.type = "checkbox";
+  floatCheck.checked = state.settings.pager.showFloatingBar;
+  floatCheck.addEventListener("change", () => {
+    updateSetting({ pager: { showFloatingBar: floatCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Floating ‹ › pill on page" }),
+        el("div", { className: "setting-help", text: "Draggable bottom-right pager control." }),
+      ]),
+      floatCheck,
+    ]),
+  );
+
+  const altArrowCheck = document.createElement("input");
+  altArrowCheck.type = "checkbox";
+  altArrowCheck.checked = state.settings.pager.altArrowShortcuts;
+  altArrowCheck.addEventListener("change", () => {
+    updateSetting({ pager: { altArrowShortcuts: altArrowCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Alt + ← / → shortcuts" }),
+        el("div", { className: "setting-help", text: "Move between pages from the keyboard." }),
+      ]),
+      altArrowCheck,
+    ]),
+  );
+
+  const plainArrowCheck = document.createElement("input");
+  plainArrowCheck.type = "checkbox";
+  plainArrowCheck.checked = state.settings.pager.plainArrowShortcuts;
+  plainArrowCheck.addEventListener("change", () => {
+    updateSetting({ pager: { plainArrowShortcuts: plainArrowCheck.checked } });
+  });
+  container.append(
+    el("div", { className: "setting-row setting-row-inline" }, [
+      el("div", {}, [
+        el("div", { className: "setting-label", text: "Plain ← / → shortcuts" }),
+        el("div", { className: "setting-help", text: "Step pages with bare arrow keys (outside inputs)." }),
+      ]),
+      plainArrowCheck,
+    ]),
+  );
+
+  const stepInput = document.createElement("input");
+  stepInput.type = "number";
+  stepInput.min = "1";
+  stepInput.max = "50";
+  stepInput.className = "text-input";
+  stepInput.value = String(state.settings.pager.stepSize);
+  stepInput.addEventListener("change", () => {
+    const stepSize = Math.max(1, Math.min(50, Number.parseInt(stepInput.value, 10) || 1));
+    updateSetting({ pager: { stepSize } });
+  });
+  container.append(
+    el("div", { className: "setting-row" }, [
+      el("label", { className: "setting-label", text: "Page step size" }),
+      el("div", { className: "setting-help", text: "How many pages ‹ / › moves per click (default 1)." }),
+      stepInput,
+    ]),
+  );
+
+  let currentHost = "";
+  try {
+    currentHost = state.tabUrl ? new URL(state.tabUrl).hostname : "";
+  } catch {
+    currentHost = "";
+  }
+  if (currentHost) {
+    const muteCheck = document.createElement("input");
+    muteCheck.type = "checkbox";
+    muteCheck.checked = state.settings.pager.mutedHosts.includes(currentHost);
+    muteCheck.addEventListener("change", () => {
+      const muted = muteCheck.checked;
+      const nextHosts = muted
+        ? Array.from(new Set([...state.settings.pager.mutedHosts, currentHost]))
+        : state.settings.pager.mutedHosts.filter((h) => h !== currentHost);
+      updateSetting({ pager: { mutedHosts: nextHosts } });
+    });
+    container.append(
+      el("div", { className: "setting-row setting-row-inline" }, [
+        el("div", {}, [
+          el("div", { className: "setting-label", text: `Hide floating pill on ${currentHost}` }),
+          el("div", { className: "setting-help", text: "Mute Page Stepper overlay for this domain." }),
+        ]),
+        muteCheck,
+      ]),
+    );
+  }
+
+  // ---------- Media Grabber settings ----------
+  container.append(el("div", { className: "section-heading" }, [el("span", { text: "Media Grabber" })]));
 
   // Filename template
   const tplInput = document.createElement("input");
@@ -564,7 +683,7 @@ function renderSettingsTab(): HTMLElement {
     el("div", { className: "setting-row setting-row-inline" }, [
       el("div", {}, [
         el("div", { className: "setting-label", text: "Open toolbar click in Side Panel" }),
-        el("div", { className: "setting-help", text: "Keeps VidGrab docked beside the video." }),
+        el("div", { className: "setting-help", text: "Keeps SurfKit docked beside the video." }),
       ]),
       sideCheck,
     ]),
@@ -583,10 +702,10 @@ function render(): void {
 
   const logo = document.createElement("img");
   logo.src = "../icons/icon-48.png";
-  logo.alt = "VidGrab";
+  logo.alt = "SurfKit";
 
   const header = el("header", { className: "header" }, [
-    el("div", { className: "brand" }, [logo, el("span", { text: "VidGrab" })]),
+    el("div", { className: "brand" }, [logo, el("span", { text: "SurfKit" })]),
     el("div", { className: "header-actions" }, [
       el("button", {
         className: "btn btn-ghost",
@@ -703,9 +822,89 @@ function render(): void {
     ]);
   })();
 
+  const pagerStrip = (() => {
+    const ps = state.pagerState;
+    if (!ps || !state.settings.pager.enabled) return null;
+
+    const prevBtn = el("button", {
+      className: "btn pager-step-btn",
+      text: "‹",
+      title: `Previous page (-${state.settings.pager.stepSize})`,
+      disabled: !canStepPrev(ps),
+      onClick: () => {
+        if (currentTabId >= 0) {
+          void sendUiMessage({
+            type: "ui:stepPage",
+            tabId: currentTabId,
+            delta: -state.settings.pager.stepSize,
+          }).then(() => setTimeout(() => void refreshState(), 250));
+        }
+      },
+    });
+
+    const nextBtn = el("button", {
+      className: "btn pager-step-btn",
+      text: "›",
+      title: `Next page (+${state.settings.pager.stepSize})`,
+      disabled: !canStepNext(ps),
+      onClick: () => {
+        if (currentTabId >= 0) {
+          void sendUiMessage({
+            type: "ui:stepPage",
+            tabId: currentTabId,
+            delta: state.settings.pager.stepSize,
+          }).then(() => setTimeout(() => void refreshState(), 250));
+        }
+      },
+    });
+
+    const controls = el("div", { className: "pager-strip-controls" }, [prevBtn]);
+
+    if (ps.kind !== "rel") {
+      const pageInput = document.createElement("input");
+      pageInput.type = "number";
+      pageInput.min = String(ps.minPage);
+      pageInput.className = "pager-page-input";
+      pageInput.value = String(ps.page);
+
+      const jump = (): void => {
+        const target = Number.parseInt(pageInput.value, 10);
+        if (currentTabId >= 0 && Number.isFinite(target) && target >= 1) {
+          void sendUiMessage({
+            type: "ui:jumpPage",
+            tabId: currentTabId,
+            page: target,
+          }).then(() => setTimeout(() => void refreshState(), 250));
+        }
+      };
+
+      pageInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") jump();
+      });
+
+      const goBtn = el("button", {
+        className: "btn btn-ghost",
+        text: "Go",
+        onClick: jump,
+      });
+      controls.append(pageInput, goBtn);
+    }
+
+    controls.append(nextBtn);
+
+    return el("div", { className: "pager-strip" }, [
+      el("div", { className: "pager-strip-left" }, [
+        el("span", { className: "badge hls", text: "PAGER" }),
+        el("span", { className: "badge", text: ps.label }),
+      ]),
+      controls,
+    ]);
+  })();
+
   const shell = el("div", { className: "shell" }, [
     header,
     activeTabInfo,
+    pagerStrip,
     tabBar,
     body,
     toastMessage ? el("div", { className: "toast", text: toastMessage }) : null,

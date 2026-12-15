@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "VidGrab",
+  "name": "SurfKit",
   "version": "1.0.0",
-  "description": "Open-source video & stream downloader for Brave/Chrome (HLS, DASH, MP4/WebM) with built-in transmuxing and zero telemetry.",
+  "description": "All-in-one Brave/Chrome browsing toolkit: HLS/DASH/MP4 video downloader with in-browser muxing + smart < > page stepper.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "VidGrab — Detected Media",
+    "default_title": "SurfKit — Web Browsing Toolkit",
     "default_popup": "ui/popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -54,6 +54,13 @@
       "run_at": "document_start",
       "world": "ISOLATED",
       "js": ["content/detector-isolated.js"]
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "all_frames": false,
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "js": ["content/pager.js"]
     }
   ],
   "commands": {
@@ -64,10 +71,24 @@
       }
     },
     "open-side-panel": {
-      "description": "Open VidGrab Side Panel",
+      "description": "Open SurfKit Side Panel",
       "suggested_key": {
         "default": "Alt+Down",
         "mac": "Command+Shift+Down"
+      }
+    },
+    "prev-page": {
+      "description": "Page Stepper: Previous page (<)",
+      "suggested_key": {
+        "default": "Alt+Left",
+        "mac": "Alt+Left"
+      }
+    },
+    "next-page": {
+      "description": "Page Stepper: Next page (>)",
+      "suggested_key": {
+        "default": "Alt+Right",
+        "mac": "Alt+Right"
       }
     }
   }

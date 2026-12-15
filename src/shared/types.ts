@@ -102,13 +102,76 @@ export interface DownloadHistoryEntry {
   readonly chromeDownloadId?: number;
 }
 
+// ---------- Page Stepper types ----------
+
+export type PaginationState =
+  | {
+      readonly kind: "query";
+      readonly paramName: string;
+      readonly page: number;
+      readonly minPage: number;
+      readonly inferredFromDom: boolean;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "path";
+      readonly page: number;
+      readonly minPage: number;
+      readonly prefix: string;
+      readonly suffix: string;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "rel";
+      readonly prevUrl?: string;
+      readonly nextUrl?: string;
+      readonly label: string;
+    };
+
+export interface LinkHint {
+  readonly href: string;
+  readonly rel?: string;
+}
+
+export interface OverlayPosition {
+  readonly right: number;
+  readonly bottom: number;
+}
+
+export interface PagerSettings {
+  readonly enabled: boolean;
+  readonly showFloatingBar: boolean;
+  readonly altArrowShortcuts: boolean;
+  readonly plainArrowShortcuts: boolean;
+  readonly stepSize: number;
+  readonly mutedHosts: readonly string[];
+  readonly position: OverlayPosition;
+}
+
+export const DEFAULT_PAGER_SETTINGS: PagerSettings = {
+  enabled: true,
+  showFloatingBar: true,
+  altArrowShortcuts: true,
+  plainArrowShortcuts: false,
+  stepSize: 1,
+  mutedHosts: [],
+  position: { right: 20, bottom: 20 },
+};
+
 export interface UserSettings {
   readonly minProgressiveBytes: number;
   readonly concurrency: number;
   readonly filenameTemplate: string;
   readonly openInSidePanel: boolean;
   readonly preferMp4Remux: boolean;
+  readonly pager: PagerSettings;
 }
+
+export type UserSettingsPatch = Partial<Omit<UserSettings, "pager">> & {
+  readonly pager?: Partial<Omit<PagerSettings, "position">> & {
+    readonly position?: Partial<OverlayPosition>;
+  };
+};
 
 export const DEFAULT_SETTINGS: UserSettings = {
   minProgressiveBytes: 150 * 1024, // 150 KB to skip tiny tracking/probe clips
@@ -116,6 +179,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   filenameTemplate: "{title}_{quality}",
   openInSidePanel: false,
   preferMp4Remux: true,
+  pager: DEFAULT_PAGER_SETTINGS,
 };
 
 export interface PageMetadata {
@@ -152,12 +216,26 @@ export type UiToServiceMessage =
   | { readonly type: "ui:showDownload"; readonly chromeDownloadId: number }
   | { readonly type: "ui:clearTabMedia"; readonly tabId: number }
   | { readonly type: "ui:clearHistory" }
-  | { readonly type: "ui:updateSettings"; readonly patch: Partial<UserSettings> }
-  | { readonly type: "ui:rescanTab"; readonly tabId: number };
+  | { readonly type: "ui:updateSettings"; readonly patch: UserSettingsPatch }
+  | { readonly type: "ui:rescanTab"; readonly tabId: number }
+  | { readonly type: "ui:stepPage"; readonly tabId: number; readonly delta: number }
+  | { readonly type: "ui:jumpPage"; readonly tabId: number; readonly page: number };
 
 export type ContentToServiceMessage =
   | { readonly type: "content:pageMeta"; readonly meta: PageMetadata }
-  | { readonly type: "content:mediaFound"; readonly items: readonly DetectedDomMedia[]; readonly meta?: PageMetadata };
+  | { readonly type: "content:mediaFound"; readonly items: readonly DetectedDomMedia[]; readonly meta?: PageMetadata }
+  | { readonly type: "pager:updateState"; readonly state: PaginationState | null };
+
+export type ServiceToContentPagerMessage =
+  | { readonly type: "pager:getState" }
+  | { readonly type: "pager:step"; readonly delta: number }
+  | { readonly type: "pager:jump"; readonly page: number };
+
+export interface ContentPagerStatus {
+  readonly url: string;
+  readonly host: string;
+  readonly state: PaginationState | null;
+}
 
 export type ServiceToOffscreenMessage =
   | {
@@ -223,6 +301,7 @@ export interface TabPanelState {
   readonly tabTitle: string;
   readonly tabUrl: string;
   readonly tabFavIconUrl?: string;
+  readonly pagerState: PaginationState | null;
   readonly media: readonly MediaItem[];
   readonly downloads: readonly DownloadTask[];
   readonly history: readonly DownloadHistoryEntry[];
@@ -237,6 +316,7 @@ export type ServiceBroadcastMessage = {
 export type RuntimeMessage =
   | UiToServiceMessage
   | ContentToServiceMessage
+  | ServiceToContentPagerMessage
   | ServiceToOffscreenMessage
   | OffscreenToServiceMessage
   | ServiceBroadcastMessage;

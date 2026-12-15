@@ -54,6 +54,7 @@ const contentBundles: esbuild.BuildOptions = {
   entryPoints: {
     "content/detector-main": resolve(rootDir, "src/content/detector-main.ts"),
     "content/detector-isolated": resolve(rootDir, "src/content/detector-isolated.ts"),
+    "content/pager": resolve(rootDir, "src/content/pager.ts"),
   },
   outdir: distDir,
 };
@@ -71,12 +72,12 @@ async function main(): Promise<void> {
       esbuild.context(contentBundles),
     ]);
     await Promise.all([ctx1.watch(), ctx2.watch()]);
-    console.info("[vidgrab] Watching for changes...");
+    console.info("[surfkit] Watching for changes...");
     return;
   }
 
   await Promise.all([esbuild.build(esmBundles), esbuild.build(contentBundles)]);
-  console.info("[vidgrab] Build complete ->", distDir);
+  console.info("[surfkit] Build complete ->", distDir);
 }
 
 main().catch((err: unknown) => {

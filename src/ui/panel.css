@@ -130,6 +130,58 @@ body.mode-sidepanel {
   outline: none;
 }
 
+.pager-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  background: rgba(99, 102, 241, 0.08);
+  border-bottom: 1px solid var(--border);
+}
+
+.pager-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pager-strip-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pager-step-btn {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pager-page-input {
+  width: 52px;
+  height: 26px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-page-input:focus {
+  border-color: var(--accent);
+}
+
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

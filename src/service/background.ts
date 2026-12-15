@@ -7,14 +7,19 @@ import {
   type HeaderPair,
   type MediaItem,
   type OffscreenToServiceMessage,
+  type PaginationState,
   type ServiceBroadcastMessage,
+  type ServiceToContentPagerMessage,
   type ServiceToOffscreenMessage,
   type TabPanelState,
   type UiToServiceMessage,
   type UserSettings,
+  type UserSettingsPatch,
 } from "../shared/types.ts";
 import { filterReplayHeaders } from "../shared/headers.ts";
 import { buildDownloadFilename } from "../shared/filename.ts";
+import { buildPageUrl, detectPaginationFromUrl, stepPageUrl } from "../shared/pagination.ts";
+import { loadUserSettings, saveUserSettingsPatch } from "../shared/settings-storage.ts";
 import { classifyNetworkMedia } from "../parsers/media-classifier.ts";
 import { parseHlsPlaylist } from "../parsers/hls.ts";
 import { parseDashManifest } from "../parsers/dash.ts";
@@ -22,14 +27,15 @@ import { RequestHeaderCache } from "./header-cache.ts";
 import { attachDownloadHeaderRules, removeDownloadHeaderRules } from "./dnr-headers.ts";
 import { cleanTabTitle, TabMediaStore, type SerializedTabStore } from "./tab-store.ts";
 
-const SETTINGS_KEY = "vidgrab_settings_v1";
-const HISTORY_KEY = "vidgrab_history_v1";
-const SESSION_TAB_STORE_KEY = "vidgrab_session_tabs_v1";
+const HISTORY_KEY = "surfkit_history_v1";
+const LEGACY_HISTORY_KEY = "vidgrab_history_v1";
+const SESSION_TAB_STORE_KEY = "surfkit_session_tabs_v1";
 const MAX_HISTORY = 100;
 const OFFSCREEN_IDLE_CLOSE_MS = 30_000;
 
 const headerCache = new RequestHeaderCache();
 const tabStore = new TabMediaStore();
+const pagerByTab = new Map<number, PaginationState | null>();
 
 const downloads = new Map<string, DownloadTask>();
 const downloadDnrRules = new Map<string, number[]>();
@@ -48,15 +54,15 @@ function uid(prefix: string): string {
 
 const initPromise: Promise<void> = (async () => {
   try {
-    const [localData, sessionData] = await Promise.all([
-      chrome.storage.local.get([SETTINGS_KEY, HISTORY_KEY]),
+    const [loadedSettings, localData, sessionData] = await Promise.all([
+      loadUserSettings(),
+      chrome.storage.local.get([HISTORY_KEY, LEGACY_HISTORY_KEY]),
       chrome.storage.session?.get([SESSION_TAB_STORE_KEY]).catch(() => ({})),
     ]);
-    const savedSettings = localData[SETTINGS_KEY] as Partial<UserSettings> | undefined;
-    if (savedSettings && typeof savedSettings === "object") {
-      settings = { ...DEFAULT_SETTINGS, ...savedSettings };
-    }
-    const savedHistory = localData[HISTORY_KEY] as DownloadHistoryEntry[] | undefined;
+    settings = loadedSettings;
+    const savedHistory = (localData[HISTORY_KEY] ?? localData[LEGACY_HISTORY_KEY]) as
+      | DownloadHistoryEntry[]
+      | undefined;
     if (Array.isArray(savedHistory)) {
       history = savedHistory.slice(0, MAX_HISTORY);
     }
@@ -83,10 +89,9 @@ function scheduleSessionPersist(): void {
   }, 250);
 }
 
-async function saveSettings(patch: Partial<UserSettings>): Promise<UserSettings> {
+async function saveSettings(patch: UserSettingsPatch): Promise<UserSettings> {
   await initPromise;
-  settings = { ...settings, ...patch };
-  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  settings = await saveUserSettingsPatch(patch);
   if (patch.openInSidePanel !== undefined) {
     await applySidePanelBehavior(settings.openInSidePanel);
   }
@@ -124,12 +129,83 @@ async function updateBadge(tabId: number): Promise<void> {
   if (tabId < 0) return;
   const count = tabStore.count(tabId);
   try {
-    await chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : "" });
     if (count > 0) {
+      await chrome.action.setBadgeText({ tabId, text: String(count) });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: "#10b981" });
+      return;
     }
+    const pagerState = settings.pager.enabled ? (pagerByTab.get(tabId) ?? null) : null;
+    if (pagerState) {
+      const label = pagerState.kind === "rel" ? "↔" : `P${pagerState.page}`;
+      await chrome.action.setBadgeText({ tabId, text: label });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: "#6366f1" });
+      return;
+    }
+    await chrome.action.setBadgeText({ tabId, text: "" });
   } catch {
     // tab may already be closed
+  }
+}
+
+async function resolveTabPagerState(tabId: number, fallbackUrl: string): Promise<PaginationState | null> {
+  if (!settings.pager.enabled) return null;
+  const cached = pagerByTab.get(tabId);
+  if (cached) return cached;
+  const fromUrl = detectPaginationFromUrl(fallbackUrl);
+  if (fromUrl) {
+    pagerByTab.set(tabId, fromUrl);
+    return fromUrl;
+  }
+  return null;
+}
+
+async function stepTabPage(tabId: number, delta: number): Promise<boolean> {
+  if (!settings.pager.enabled || tabId < 0) return false;
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, {
+      type: "pager:step",
+      delta,
+    } satisfies ServiceToContentPagerMessage)) as { ok?: boolean } | undefined;
+    if (res?.ok) return true;
+  } catch {
+    // fallback to tabs.update below
+  }
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url) return false;
+    const state = (await resolveTabPagerState(tabId, tab.url)) ?? detectPaginationFromUrl(tab.url);
+    if (!state) return false;
+    const targetUrl = stepPageUrl(tab.url, state, delta);
+    if (!targetUrl) return false;
+    await chrome.tabs.update(tabId, { url: targetUrl });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function jumpTabPage(tabId: number, page: number): Promise<boolean> {
+  if (!settings.pager.enabled || tabId < 0) return false;
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, {
+      type: "pager:jump",
+      page,
+    } satisfies ServiceToContentPagerMessage)) as { ok?: boolean } | undefined;
+    if (res?.ok) return true;
+  } catch {
+    // fallback to tabs.update below
+  }
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url) return false;
+    const state = (await resolveTabPagerState(tabId, tab.url)) ?? detectPaginationFromUrl(tab.url);
+    if (!state) return false;
+    const targetUrl = buildPageUrl(tab.url, state, page);
+    if (!targetUrl) return false;
+    await chrome.tabs.update(tabId, { url: targetUrl });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -868,6 +944,7 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) return;
   void initPromise.then(() => {
     tabStore.clearTab(details.tabId);
+    pagerByTab.set(details.tabId, detectPaginationFromUrl(details.url));
     scheduleSessionPersist();
     void updateBadge(details.tabId);
     broadcastUpdate(details.tabId);
@@ -879,6 +956,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   void initPromise.then(() => {
     const title = cleanTabTitle(changeInfo.title ?? tab.title);
     const pageUrl = changeInfo.url ?? tab.url ?? "";
+    if (changeInfo.url) {
+      const detected = detectPaginationFromUrl(changeInfo.url);
+      if (detected) {
+        pagerByTab.set(tabId, detected);
+      } else {
+        pagerByTab.delete(tabId);
+      }
+      void updateBadge(tabId);
+    }
     if (title || pageUrl) {
       const changed = tabStore.setPageMeta(tabId, { title, pageUrl });
       if (changed) scheduleSessionPersist();
@@ -890,6 +976,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   void initPromise.then(() => {
     tabStore.clearTab(tabId);
+    pagerByTab.delete(tabId);
     scheduleSessionPersist();
   });
 });
@@ -948,27 +1035,37 @@ chrome.downloads.onChanged.addListener((delta) => {
 });
 
 chrome.commands.onCommand.addListener((command) => {
-  if (command !== "open-side-panel") return;
-  void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-    if (tab?.windowId !== undefined) {
-      void chrome.sidePanel?.open?.({ windowId: tab.windowId });
-    }
-  });
+  if (command === "open-side-panel") {
+    void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+      if (tab?.windowId !== undefined) {
+        void chrome.sidePanel?.open?.({ windowId: tab.windowId });
+      }
+    });
+    return;
+  }
+  if (command === "prev-page" || command === "next-page") {
+    void initPromise.then(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id === undefined) return;
+      const delta = command === "next-page" ? settings.pager.stepSize : -settings.pager.stepSize;
+      await stepTabPage(tab.id, delta);
+    });
+  }
 });
 
 chrome.runtime.onInstalled.addListener(() => {
   void initPromise;
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
-      id: "vidgrab-open-sidepanel",
-      title: "Open VidGrab Side Panel",
+      id: "surfkit-open-sidepanel",
+      title: "Open SurfKit Side Panel",
       contexts: ["page", "video", "audio"],
     });
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "vidgrab-open-sidepanel" && tab?.windowId !== undefined) {
+  if (info.menuItemId === "surfkit-open-sidepanel" && tab?.windowId !== undefined) {
     void chrome.sidePanel?.open?.({ windowId: tab.windowId });
   }
 });
@@ -988,13 +1085,21 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
     return false;
   }
 
-  // Messages from content scripts
-  if (type.startsWith("content:")) {
+  // Messages from content scripts (media detector & page stepper)
+  if (type.startsWith("content:") || type === "pager:updateState") {
     const tabId = sender.tab?.id;
     const frameId = sender.frameId ?? 0;
     if (tabId === undefined || tabId < 0) return false;
     const msg = raw as ContentToServiceMessage;
-    if (msg.type === "content:pageMeta") {
+    if (msg.type === "pager:updateState") {
+      if (frameId === 0) {
+        void initPromise.then(() => {
+          pagerByTab.set(tabId, msg.state);
+          void updateBadge(tabId);
+          broadcastUpdate(tabId);
+        });
+      }
+    } else if (msg.type === "content:pageMeta") {
       // Only trust top-level frame for page title/URL so embedded iframes never overwrite the tab name
       if (frameId === 0) {
         void initPromise.then(() => {
@@ -1023,17 +1128,29 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
       switch (msg.type) {
         case "ui:getState": {
           const liveTab = await getLiveTabInfo(msg.tabId);
+          const pagerState = await resolveTabPagerState(msg.tabId, liveTab.pageUrl);
           const state: TabPanelState = {
             tabId: msg.tabId,
             tabTitle: liveTab.title,
             tabUrl: liveTab.pageUrl,
             tabFavIconUrl: liveTab.favIconUrl,
+            pagerState,
             media: tabStore.getTabMedia(msg.tabId),
             downloads: Array.from(downloads.values()).sort((a, b) => b.startedAt - a.startedAt),
             history,
             settings,
           };
           sendResponse(state);
+          return;
+        }
+        case "ui:stepPage": {
+          const ok = await stepTabPage(msg.tabId, msg.delta);
+          sendResponse({ ok });
+          return;
+        }
+        case "ui:jumpPage": {
+          const ok = await jumpTabPage(msg.tabId, msg.page);
+          sendResponse({ ok });
           return;
         }
         case "ui:startDownload": {
