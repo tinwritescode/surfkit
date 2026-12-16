@@ -7,6 +7,16 @@
 
 **SurfKit** is an open-source, all-in-one **Brave / Chrome Manifest V3** web browsing toolkit built with **React 19, TypeScript, Headless UI, Tailwind CSS v4, Zod**, and offline-bundled **Plus Jakarta Sans + Space Mono** typography in a scalable **Arc Dock** left-rail layout. No paywalls, no companion app, no tracking, and zero external runtime services.
 
+Created by **Tin Nguyen** · Product page: [tinwritescode.xyz/surfkit](https://tinwritescode.xyz/surfkit)
+
+![SurfKit Arc Dock showcasing Media Grabber, Video Studio, and Page Stepper](docs/surfkit-hero.png)
+
+## Screenshots
+
+| Media Grabber | Video Studio (Speed + 300% Boost + PiP) | Page Stepper | Smooth Auto-Scroll |
+| :---: | :---: | :---: | :---: |
+| ![Media Grabber](docs/surfkit-media.png) | ![Video Studio](docs/surfkit-video.png) | ![Page Stepper](docs/surfkit-pager.png) | ![Smooth Auto-Scroll](docs/surfkit-scroll.png) |
+
 ---
 
 ## Included Tools
